@@ -1,0 +1,16 @@
+[build]
+  publish = "dist"
+  command = "bun run build"
+
+# SPA fallback: every route resolves to index.html so React Router paths like
+# /dashboard and /auth work on a hard refresh. Hashed assets in /assets/ are
+# served as-is and never rewritten.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

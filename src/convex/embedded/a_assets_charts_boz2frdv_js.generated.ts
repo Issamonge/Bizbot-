@@ -1,0 +1,9 @@
+/* eslint-disable */
+/**
+ * GENERATED FILE — do not edit by hand.
+ * Regenerate with: bun scripts/embed-dist.mjs
+ *
+ * Embedded copy of dist/assets/charts-BoZ2FRdv.js (base64 of the exact file bytes).
+ */
+export const body: string =
+  "aW1wb3J0Ii4vcmVhY3QtdmVuZG9yLURqUXEtMm9MLmpzIjtpbXBvcnQiLi9yYWRpeC11aS0zemVlT05HZi5qcyI7ZnVuY3Rpb24gaShyKXt2YXIgbixvLHQ9IiI7aWYodHlwZW9mIHI9PSJzdHJpbmcifHx0eXBlb2Ygcj09Im51bWJlciIpdCs9cjtlbHNlIGlmKHR5cGVvZiByPT0ib2JqZWN0IilpZihBcnJheS5pc0FycmF5KHIpKXt2YXIgZj1yLmxlbmd0aDtmb3Iobj0wO248ZjtuKyspcltuXSYmKG89aShyW25dKSkmJih0JiYodCs9IiAiKSx0Kz1vKX1lbHNlIGZvcihvIGluIHIpcltvXSYmKHQmJih0Kz0iICIpLHQrPW8pO3JldHVybiB0fWZ1bmN0aW9uIHUoKXtmb3IodmFyIHIsbixvPTAsdD0iIixmPWFyZ3VtZW50cy5sZW5ndGg7bzxmO28rKykocj1hcmd1bWVudHNbb10pJiYobj1pKHIpKSYmKHQmJih0Kz0iICIpLHQrPW4pO3JldHVybiB0fWV4cG9ydHt1IGFzIGN9Owo=";

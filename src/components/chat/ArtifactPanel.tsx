@@ -1,0 +1,208 @@
+import { Button } from "@/components/ui/button";
+import {
+  BuildReport,
+  TestResults,
+  type TestCase,
+} from "@/components/chat/Verification";
+import { cn } from "@/lib/utils";
+import { shareUrl } from "@/lib/share";
+import { api } from "@/convex/_generated/api";
+import type { Doc } from "@/convex/_generated/dataModel";
+import { useMutation } from "convex/react";
+import {
+  Check,
+  Code2,
+  Download,
+  Eye,
+  FlaskConical,
+  Link2,
+  ListChecks,
+  RefreshCw,
+  X,
+} from "lucide-react";
+import { useMemo, useState } from "react";
+import { toast } from "sonner";
+
+interface ArtifactPanelProps {
+  artifact: Doc<"artifacts"> | null;
+  onClose: () => void;
+  className?: string;
+}
+
+type Artifact = Doc<"artifacts">;
+
+/** Save the artifact as a standalone .html file. */
+function downloadHtml(artifact: Artifact) {
+  const blob = new Blob([artifact.html], { type: "text/html" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `${artifact.title.replace(/[^\w\d-]+/g, "-").toLowerCase()}.html`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function ArtifactPanel({ artifact, onClose, className }: ArtifactPanelProps) {
+  const [view, setView] = useState<"preview" | "code" | "tests" | "report">(
+    "preview",
+  );
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const publish = useMutation(api.artifacts.publish);
+
+  const copyShareLink = async () => {
+    if (!artifact || publishing) return;
+    setPublishing(true);
+    try {
+      const { shareId } = await publish({ artifactId: artifact._id });
+      const url = shareUrl(shareId);
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast.error("Could not create a share link");
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  // Sandboxed iframe: scripts run, but no same-origin access, no popups.
+  const srcDoc = useMemo(() => artifact?.html ?? "", [artifact?.html]);
+
+  if (!artifact) return null;
+
+  const tabs: Array<{ key: typeof view; label: string; icon: typeof Eye }> = [
+    { key: "preview", label: "Preview", icon: Eye },
+    { key: "code", label: "Code", icon: Code2 },
+    { key: "tests", label: "Tests", icon: FlaskConical },
+    { key: "report", label: "Verified", icon: ListChecks },
+  ];
+
+  return (
+    <div
+      className={cn(
+        "flex h-full w-full flex-col border-l border-border/60 bg-sidebar",
+        className,
+      )}
+    >
+      {/* Panel header */}
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/15">
+            <Eye className="size-3.5 text-primary" />
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-xs font-semibold">{artifact.title}</p>
+            <p className="text-[10px] text-muted-foreground">
+              v{artifact.version} · built by Forje
+            </p>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <div className="flex overflow-hidden rounded-md border border-border/60">
+            {tabs.map((tab) => (
+              <button
+                key={tab.key}
+                className={cn(
+                  "flex cursor-pointer items-center gap-1 px-2 py-1 text-[11px]",
+                  view === tab.key
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+                onClick={() => setView(tab.key)}
+              >
+                <tab.icon className="size-3" />
+                <span className="hidden sm:inline">{tab.label}</span>
+              </button>
+            ))}
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 cursor-pointer"
+            title={
+              copied ? "Share link copied" : "Copy a public link to this build"
+            }
+            disabled={publishing}
+            onClick={copyShareLink}
+          >
+            {copied ? (
+              <Check className="size-3.5 text-emerald-500" />
+            ) : (
+              <Link2 className="size-3.5" />
+            )}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 cursor-pointer"
+            title="Reload preview"
+            onClick={() => setRefreshKey((k) => k + 1)}
+          >
+            <RefreshCw className="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 cursor-pointer"
+            title="Download HTML"
+            onClick={() => downloadHtml(artifact)}
+          >
+            <Download className="size-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="size-7 cursor-pointer"
+            title="Close"
+            onClick={onClose}
+          >
+            <X className="size-4" />
+          </Button>
+        </div>
+      </div>
+
+      {/* Body */}
+      {view === "preview" && (
+        <iframe
+          key={refreshKey}
+          title={artifact.title}
+          srcDoc={srcDoc}
+          sandbox="allow-scripts allow-forms allow-modals"
+          className="h-full w-full flex-1 bg-white"
+        />
+      )}
+      {view === "code" && (
+        <pre className="flex-1 overflow-auto p-3 text-[11px] leading-relaxed">
+          <code className="font-mono text-foreground/90">{artifact.html}</code>
+        </pre>
+      )}
+      {view === "tests" && (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <TestResults
+            cases={artifact.testReport as TestCase[] | undefined}
+            emptyNote="This version has no test report yet. Forje writes tests for the features it builds and runs them before shipping."
+          />
+          {artifact.tests && (
+            <details className="border-t border-border/60 px-4 py-3">
+              <summary className="cursor-pointer text-[11px] text-muted-foreground">
+                The tests Forje wrote for this build
+              </summary>
+              <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-background/60 p-2 text-[10px] leading-relaxed">
+                <code className="font-mono text-foreground/80">
+                  {artifact.tests}
+                </code>
+              </pre>
+            </details>
+          )}
+        </div>
+      )}
+      {view === "report" && (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <BuildReport report={artifact.report} />
+        </div>
+      )}
+    </div>
+  );
+}
