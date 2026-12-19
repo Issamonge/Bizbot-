@@ -4,8 +4,9 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { getSkill, SKILLS } from "@/lib/skills";
 import { useAuth } from "@/hooks/use-auth";
-import { Flame, LogOut, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { Flame, KeyRound, LogOut, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useMemo, useState } from "react";
+import { Link } from "react-router";
 import { cn } from "@/lib/utils";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 
@@ -163,6 +164,14 @@ export function ChatSidebar({
       </ScrollArea>
 
       <div className="border-t border-border/60 pt-2">
+        <Link
+          to="/api-keys"
+          onClick={() => setOpen(false)}
+          className="mb-1 flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+        >
+          <KeyRound className="size-3.5" />
+          API keys
+        </Link>
         <div className="flex items-center gap-2 px-1 py-1">
           <Avatar className="size-7">
             <AvatarFallback className="bg-primary/15 text-xs text-primary">
