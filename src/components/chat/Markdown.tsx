@@ -52,6 +52,7 @@ function renderInline(text: string): React.ReactNode[] {
     } else {
       nodes.push(token);
     }
+    last = m.index + token.length;
   }
   if (last < text.length) nodes.push(text.slice(last));
   return nodes;

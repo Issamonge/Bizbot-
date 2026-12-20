@@ -88,11 +88,14 @@ function Carousel({
 
   React.useEffect(() => {
     if (!api || !setApi) return
+    // Relay the Embla handle to the parent (documented shadcn pattern).
     setApi(api)
   }, [api, setApi])
 
   React.useEffect(() => {
     if (!api) return
+    // Report the current slide to the owner once, then on every change below.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     onSelect(api)
     api.on("reInit", onSelect)
     api.on("select", onSelect)
