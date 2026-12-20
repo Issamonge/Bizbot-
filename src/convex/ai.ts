@@ -2630,6 +2630,181 @@ function formatSources(sources: Array<{ title: string; url: string }>): string {
   );
 }
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
+/** Shared build helpers used by reply and resumeActing. */
+function createBuildHelpers(deps: {
+  ctx: GenericActionCtx<DataModel>;
+  chatId: Id<"chats">;
+  userText: string;
+  lastArtifact: any;
+  lastProject: any;
+  memoryBrief: string | null;
+  contextMessages: Array<{ role: "user" | "assistant"; content: string }>;
+  publishStage?: (stage: BuildStage) => Promise<void>;
+  onBuildFacts?: (facts: BuildFact[]) => void;
+}): {
+  buildArtifact: (
+    spec: string,
+    guidance: string | null,
+    freshOverride: boolean,
+    deadlineMs?: number,
+  ) => Promise<{ id: any; title: string; version: number } | null>;
+  buildProjectArtifact: (
+    spec: string,
+    guidance: string | null,
+    freshOverride: boolean,
+    deadlineMs?: number,
+  ) => Promise<{ id: any; title: string; version: number } | null>;
+  buildAnything: (
+    spec: string,
+    guidance: string | null,
+    freshOverride: boolean,
+    deadlineMs?: number,
+  ) => Promise<
+    | { kind: "tool"; id: any; title: string; version: number }
+    | { kind: "project"; id: any; title: string; version: number }
+    | null
+  >;
+} {
+  const {
+    ctx,
+    chatId,
+    userText,
+    lastArtifact,
+    lastProject,
+    memoryBrief,
+    contextMessages,
+    publishStage,
+    onBuildFacts,
+  } = deps;
+
+  const buildArtifact = async (
+    spec: string,
+    guidance: string | null,
+    freshOverride: boolean,
+    deadlineMs?: number,
+  ): Promise<{ id: any; title: string; version: number } | null> => {
+    const isRevision = lastArtifact !== null && !freshOverride;
+    const generated = await generateTool(
+      spec,
+      contextMessages,
+      isRevision ? (lastArtifact?.html ?? null) : null,
+      guidance,
+      publishStage,
+      memoryBrief,
+      ctx,
+      deadlineMs,
+    );
+    if (!generated) return null;
+    onBuildFacts?.(generated.facts);
+    const artifactId = await ctx.runMutation(api.artifacts.create, {
+      chatId,
+      title: generated.title,
+      description: generated.description,
+      html: generated.html,
+      parentId: isRevision ? lastArtifact?._id : undefined,
+      tests: generated.tests ?? undefined,
+      testReport: generated.testReport ?? undefined,
+      report: formatBuildReport(generated.title, generated.facts),
+      contrast: generated.contrast,
+      modelTier: generated.modelTier,
+    });
+    return {
+      id: artifactId,
+      title: generated.title,
+      version: isRevision ? (lastArtifact?.version ?? 0) + 1 : 1,
+    };
+  };
+
+  const buildProjectArtifact = async (
+    spec: string,
+    guidance: string | null,
+    freshOverride: boolean,
+    deadlineMs?: number,
+  ): Promise<{ id: any; title: string; version: number } | null> => {
+    // Re-query so a project built earlier in this same reply counts as the
+    // revision base (matches the original reply behaviour). Fall back to the
+    // captured value if the query fails.
+    let latestProject: any = lastProject;
+    try {
+      const recentProjects = await ctx.runQuery(api.projects.listByChat, {
+        chatId,
+      });
+      latestProject = recentProjects[0] ?? null;
+    } catch {
+      latestProject = lastProject;
+    }
+    const isRevision = latestProject !== null && !freshOverride;
+    const appKey = isRevision ? latestProject.appKey : makeAppKey(spec);
+    const generated = await generateProject(
+      spec,
+      isRevision ? (latestProject?.files ?? null) : null,
+      appKey,
+      guidance,
+      memoryBrief,
+      publishStage,
+      ctx,
+      deadlineMs,
+    );
+    if (!generated) return null;
+    try {
+      const fnFile = generated.files.find((f: any) => f.path === "functions.js");
+      if (fnFile) {
+        for (const fn of parseProjectFunctions(fnFile.content)) {
+          await ctx.runAction(api.appfunctionRunner.save, {
+            appKey,
+            name: fn.name,
+            kind: fn.kind,
+            code: fn.code,
+          });
+        }
+      }
+    } catch (err) {
+      console.error(`[buildProject] could not store functions: ${String(err)}`);
+    }
+    onBuildFacts?.(generated.facts);
+    const projectId = await ctx.runMutation(api.projects.create, {
+      chatId,
+      title: generated.title,
+      description: generated.description,
+      appKey,
+      files: generated.files,
+      parentId: isRevision ? latestProject?._id : undefined,
+      testReport: generated.testReport ?? undefined,
+      report: formatBuildReport(generated.title, generated.facts),
+      contrast: generated.contrast,
+      modelTier: generated.modelTier,
+    });
+    return {
+      id: projectId,
+      title: generated.title,
+      version: isRevision ? (latestProject?.version ?? 0) + 1 : 1,
+    };
+  };
+
+  const buildAnything = async (
+    spec: string,
+    guidance: string | null,
+    freshOverride: boolean,
+    deadlineMs?: number,
+  ): Promise<
+    | { kind: "tool"; id: any; title: string; version: number }
+    | { kind: "project"; id: any; title: string; version: number }
+    | null
+  > => {
+    const asProject = isProjectRequest(userText) || isProjectRequest(spec);
+    if (asProject) {
+      const built = await buildProjectArtifact(spec, guidance, freshOverride, deadlineMs);
+      return built ? { kind: "project", ...built } : null;
+    }
+    const built = await buildArtifact(spec, guidance, freshOverride, deadlineMs);
+    return built ? { kind: "tool", ...built } : null;
+  };
+
+  return { buildArtifact, buildProjectArtifact, buildAnything };
+}
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
 export const reply = action({
   args: { chatId: v.id("chats") },
   handler: async (
@@ -2780,148 +2955,23 @@ export const reply = action({
       }
     };
 
-    // Generate an artifact (tool OR website) and persist it, returning the
-    // build descriptor so the caller can track the latest build. Returning
-    // (instead of assigning an outer var inside this closure) keeps
-    // TypeScript's control-flow narrowing on `builtTool` intact.
-    const buildArtifact = async (
-      spec: string,
-      guidance: string | null,
-      freshOverride: boolean,
-      deadlineMs?: number,
-    ): Promise<{
-      id: Id<"artifacts">;
-      title: string;
-      version: number;
-    } | null> => {
-      // A fresh build ("build me a tip calculator" right after a store) must
-      // NOT inherit the previous artifact as its revision base — otherwise new
-      // requests silently edit the old tool. Revision only when the request
-      // points back at the existing artifact (no fresh override).
-      const isRevision = lastArtifact !== null && !freshOverride;
-      const generated = await generateTool(
-        spec,
-        contextMessages,
-        isRevision ? lastArtifact!.html : null,
-        guidance,
-        publishStage,
-        memoryBrief,
-        ctx,
-        deadlineMs,
-      );
-      if (!generated) return null;
-      buildFacts = generated.facts;
-      const artifactId = await ctx.runMutation(api.artifacts.create, {
-        chatId,
-        title: generated.title,
-        description: generated.description,
-        html: generated.html,
-        parentId: isRevision ? lastArtifact!._id : undefined,
-        tests: generated.tests ?? undefined,
-        testReport: generated.testReport ?? undefined,
-        report: formatBuildReport(generated.title, generated.facts),
-        contrast: generated.contrast,
-        modelTier: generated.modelTier,
-      });
-      return {
-        id: artifactId,
-        title: generated.title,
-        version: isRevision ? lastArtifact!.version + 1 : 1,
-      };
-    };
+    const recentProjects = await ctx.runQuery(api.projects.listByChat, { chatId });
+    const lastProject = recentProjects[0] ?? null;
+    const helpers = createBuildHelpers({
+      ctx,
+      chatId,
+      userText: latestUserMsg.content,
+      lastArtifact,
+      lastProject,
+      memoryBrief,
+      contextMessages,
+      publishStage,
+      onBuildFacts: (facts) => {
+        buildFacts = facts;
+      },
+    });
+    const { buildAnything } = helpers;
 
-    // Build a multi-file app with a real backend and persist it.
-    const buildProjectArtifact = async (
-      spec: string,
-      guidance: string | null,
-      freshOverride: boolean,
-      deadlineMs?: number,
-    ): Promise<{
-      id: Id<"projects">;
-      title: string;
-      version: number;
-    } | null> => {
-      const recentProjects = await ctx.runQuery(api.projects.listByChat, {
-        chatId,
-      });
-      const lastProject = recentProjects[0] ?? null;
-      const isRevision = lastProject !== null && !freshOverride;
-      // Revisions keep the same data namespace, so v2 sees the records v1 saved.
-      const appKey = lastProject?.appKey ?? makeAppKey(spec);
-      const generated = await generateProject(
-        spec,
-        isRevision ? lastProject!.files : null,
-        appKey,
-        guidance,
-        memoryBrief,
-        publishStage,
-        ctx,
-        deadlineMs,
-      );
-      if (!generated) return null;
-      // Store any custom backend functions the project defined, so DB.call can
-      // run them later. A failure here must not break the build.
-      try {
-        const fnFile = generated.files.find((f) => f.path === "functions.js");
-        if (fnFile) {
-          for (const fn of parseProjectFunctions(fnFile.content)) {
-            await ctx.runAction(api.appfunctionRunner.save, {
-              appKey,
-              name: fn.name,
-              kind: fn.kind,
-              code: fn.code,
-            });
-          }
-        }
-      } catch (err) {
-        console.error(
-          `[buildProject] could not store functions: ${String(err)}`,
-        );
-      }
-      buildFacts = generated.facts;
-      const projectId = await ctx.runMutation(api.projects.create, {
-        chatId,
-        title: generated.title,
-        description: generated.description,
-        appKey,
-        files: generated.files,
-        parentId: isRevision ? lastProject!._id : undefined,
-        testReport: generated.testReport ?? undefined,
-        report: formatBuildReport(generated.title, generated.facts),
-        contrast: generated.contrast,
-        modelTier: generated.modelTier,
-      });
-      return {
-        id: projectId,
-        title: generated.title,
-        version: isRevision ? lastProject!.version + 1 : 1,
-      };
-    };
-
-    /**
-     * One entry point for every build. A request that needs persistence gets
-     * the multi-file + backend path; everything else stays a single-file tool
-     * or website, which is still the right answer for most asks.
-     */
-    const buildAnything = async (
-      spec: string,
-      guidance: string | null,
-      freshOverride: boolean,
-      deadlineMs?: number,
-    ): Promise<
-      | { kind: "tool"; id: Id<"artifacts">; title: string; version: number }
-      | { kind: "project"; id: Id<"projects">; title: string; version: number }
-      | null
-    > => {
-      const asProject =
-        isProjectRequest(latestUserMsg.content) || isProjectRequest(spec);
-      if (asProject) {
-        const built = await buildProjectArtifact(spec, guidance, freshOverride, deadlineMs);
-        return built ? { kind: "project", ...built } : null;
-      }
-      const built = await buildArtifact(spec, guidance, freshOverride, deadlineMs);
-      return built ? { kind: "tool", ...built } : null;
-    };
 
     // Assigned at each call site (not inside a closure) so TypeScript's
     // control-flow narrowing on builtTool/builtProject stays intact below.
@@ -3068,7 +3118,9 @@ export const reply = action({
           step: actRun.step,
           callsUsed: actRun.callsUsed,
           observations: actRun.observations,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           builtArtifactId: actRun.builtArtifactId ?? ((builtTool as any)?.id ?? null),
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           builtProjectId: actRun.builtProjectId ?? ((builtProject as any)?.id ?? null),
         };
       }
@@ -3248,6 +3300,7 @@ export const resumeActing = action({
     const chat = await ctx.runQuery(api.chats.get, { chatId: args.chatId });
     if (!chat) return { ok: false, error: "chat not found" };
     const messages = await ctx.runQuery(api.chats.listMessages, { chatId: args.chatId });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const latestUserMsg = [...messages].reverse().find((m: any) => m.role === "user");
     if (!latestUserMsg) return { ok: false, error: "no user message" };
 
@@ -3272,121 +3325,24 @@ export const resumeActing = action({
 
     const contextMessages = messages
       .slice(-MAX_CONTEXT_MESSAGES)
-      .filter((m: any) => !m.error)
-      .map((m: any) => ({
+      .filter((m: any) => !m.error) // eslint-disable-line @typescript-eslint/no-explicit-any
+      .map((m: any) => ({ // eslint-disable-line @typescript-eslint/no-explicit-any
         role: m.role === "user" ? ("user" as const) : ("assistant" as const),
         content: m.content,
       }));
 
-    const buildArtifact = async (
-      spec: string,
-      guidance: string | null,
-      freshOverride: boolean,
-      deadlineMs?: number,
-    ) => {
-      const isRevision = lastArtifact !== null && !freshOverride;
-      const generated = await generateTool(
-        spec,
-        contextMessages,
-        isRevision ? lastArtifact!.html : null,
-        guidance,
-        undefined,
-        memoryBrief,
-        ctx,
-        deadlineMs,
-      );
-      if (!generated) return null;
-      const artifactId = await ctx.runMutation(api.artifacts.create, {
-        chatId: args.chatId,
-        title: generated.title,
-        description: generated.description,
-        html: generated.html,
-        parentId: isRevision ? lastArtifact!._id : undefined,
-        tests: generated.tests ?? undefined,
-        testReport: generated.testReport ?? undefined,
-        report: formatBuildReport(generated.title, generated.facts),
-        contrast: generated.contrast,
-        modelTier: generated.modelTier,
-      });
-      return {
-        id: artifactId,
-        title: generated.title,
-        version: isRevision ? lastArtifact!.version + 1 : 1,
-      };
-    };
+    const helpers = createBuildHelpers({
+      ctx,
+      chatId: args.chatId,
+      userText: latestUserMsg.content,
+      lastArtifact,
+      lastProject,
+      memoryBrief,
+      contextMessages,
+      publishStage: undefined,
+    });
+    const { buildAnything } = helpers;
 
-    const buildProjectArtifact = async (
-      spec: string,
-      guidance: string | null,
-      freshOverride: boolean,
-      deadlineMs?: number,
-    ) => {
-      // Revisions keep the same data namespace; fresh builds get a new key.
-      const isRevision = (lastProject as any) !== null && !freshOverride;
-      const appKey = isRevision
-        ? (lastProject as any).appKey
-        : makeAppKey(spec);
-      const generated = await generateProject(
-        spec,
-        isRevision ? (lastProject as any).files : null,
-        appKey,
-        guidance,
-        memoryBrief,
-        undefined,
-        ctx,
-        deadlineMs,
-      );
-      if (!generated) return null;
-      // Store any custom backend functions the project defined.
-      try {
-        const fnFile = generated.files.find((f) => f.path === "functions.js");
-        if (fnFile) {
-          for (const fn of parseProjectFunctions(fnFile.content)) {
-            await ctx.runAction(api.appfunctionRunner.save, {
-              appKey,
-              name: fn.name,
-              kind: fn.kind,
-              code: fn.code,
-            });
-          }
-        }
-      } catch {
-        // ignore
-      }
-      const projectId = await ctx.runMutation(api.projects.create, {
-        chatId: args.chatId,
-        title: generated.title,
-        description: generated.description,
-        appKey,
-        files: generated.files,
-        parentId: isRevision ? (lastProject as any)._id : undefined,
-        testReport: generated.testReport ?? undefined,
-        report: formatBuildReport(generated.title, generated.facts),
-        contrast: generated.contrast,
-        modelTier: generated.modelTier,
-      });
-      return {
-        id: projectId,
-        title: generated.title,
-        version: isRevision ? (lastProject as any).version + 1 : 1,
-      };
-    };
-
-    const buildAnything = async (
-      spec: string,
-      guidance: string | null,
-      freshOverride: boolean,
-      deadlineMs?: number,
-    ) => {
-      const asProject =
-        isProjectRequest(latestUserMsg.content) || isProjectRequest(spec);
-      if (asProject) {
-        const built = await buildProjectArtifact(spec, guidance, freshOverride, deadlineMs);
-        return built ? { kind: "project", ...built } : null;
-      }
-      const built = await buildArtifact(spec, guidance, freshOverride, deadlineMs);
-      return built ? { kind: "tool", ...built } : null;
-    };
 
     const buildTool = async (spec: string) => {
       const built = await buildAnything(
@@ -3419,7 +3375,8 @@ export const resumeActing = action({
         step: args.step,
         callsUsed: args.callsUsed,
         observations: args.observations,
-        trace: args.trace as any,
+        trace: args.trace as any, // eslint-disable-line @typescript-eslint/no-explicit-any
+        pendingApproval: { tool: args.tool, input: args.input },
       },
     });
 
@@ -3439,7 +3396,9 @@ export const resumeActing = action({
       failed: actRun.failed,
       pendingApproval: actRun.pendingApproval ?? null,
       paused: Boolean(actRun.pendingApproval),
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       builtArtifactId: actRun.builtArtifactId ?? (builtToolRef as any)?.id ?? null,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       builtProjectId: actRun.builtProjectId ?? (builtProjectRef as any)?.id ?? null,
       resumeState: actRun.pendingApproval
         ? {
@@ -4223,6 +4182,8 @@ interface ActingRunOptions {
     trace: TraceStepRec[];
     /** Stop after this many steps and return paused, so a job can resume later. */
     sliceSteps?: number;
+    /** A tool call that was paused for approval; run it once on resume. */
+    pendingApproval?: { tool: string; input: string };
   };
 }
 
@@ -4246,7 +4207,6 @@ async function runActingLoop(
     ctx,
     userText,
     memoryBrief,
-    buildTool,
     depth = 0,
     chatId,
     userId,
@@ -4270,14 +4230,19 @@ async function runActingLoop(
   let stepsThisSlice = 0;
 
   const approvedSet = new Set(opts.approved ?? []);
+  const executedSet = new Set<string>();
   const approvalKey = (tool: string, input: string) => `${tool}::${input}`;
   const baseBuildTool = opts.buildTool;
   const wrappedBuildTool = baseBuildTool
     ? async (spec: string) => {
         const built = await baseBuildTool(spec);
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         if (built?.kind === "project" && (built as any).id)
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           builtProjectId = (built as any).id;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         if (built?.kind === "tool" && (built as any).id)
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
           builtArtifactId = (built as any).id;
         return built;
       }
@@ -4299,6 +4264,60 @@ async function runActingLoop(
     observations,
     trace,
   });
+
+  // Run an approved/rejected tool that was paused for approval exactly once,
+  // without re-asking the model to decide it. This prevents the approved tool
+  // from being re-issued or skipped on resume.
+  const pendingApproval = opts.resume?.pendingApproval;
+  if (pendingApproval && !executedSet.has(approvalKey(pendingApproval.tool, pendingApproval.input))) {
+    const approved = approvedSet.has(approvalKey(pendingApproval.tool, pendingApproval.input));
+    if (stepsThisSlice < sliceSteps && Date.now() <= deadline - 2_000) {
+      const t0 = Date.now();
+      let output: string;
+      if (approved) {
+        output = await executeActTool(
+          ctx,
+          pendingApproval.tool,
+          pendingApproval.input,
+          deadline,
+          wrappedBuildTool,
+          depth,
+          chatId,
+          userId,
+        );
+      } else {
+        output = "user rejected this action; skipped";
+      }
+      observations.push(
+        `Step ${step + 1} ${pendingApproval.tool}(${pendingApproval.input}) -> ${output}`,
+      );
+      const callRec = {
+        tool: pendingApproval.tool,
+        input: pendingApproval.input,
+        output,
+        ok: toolOutputOk(output),
+        durationMs: Date.now() - t0,
+      };
+      trace.push({
+        step: step + 1,
+        kind: "tool",
+        label: pendingApproval.tool,
+        detail: pendingApproval.input.slice(0, 160),
+        status: callRec.ok ? "ok" : "error",
+        startedAt: t0,
+        durationMs: callRec.durationMs,
+        calls: [callRec],
+      });
+      step += 1;
+      stepsThisSlice += 1;
+      budget.calls += 1;
+      // Mark as executed so the model does not re-issue it; if it does, the
+      // approval gate lets it pass (already approved) but we skip re-running.
+      const pk = approvalKey(pendingApproval.tool, pendingApproval.input);
+      approvedSet.add(pk);
+      executedSet.add(pk);
+    }
+  }
 
   for (; step < maxSteps; ) {
     if (Date.now() > deadline - 2_000) break;
@@ -4357,6 +4376,17 @@ async function runActingLoop(
     }
     const outcomes: TraceCallRec[] = await Promise.all(
       calls.map(async (call) => {
+        const key = approvalKey(call.tool, call.input);
+        if (executedSet.has(key)) {
+          const output = "already ran this exact call; skipped";
+          return {
+            tool: call.tool,
+            input: call.input,
+            output,
+            ok: true,
+            durationMs: 0,
+          };
+        }
         const t0 = Date.now();
         const output = await executeActTool(
           ctx,
@@ -4368,6 +4398,8 @@ async function runActingLoop(
           chatId,
           userId,
         );
+        executedSet.add(key);
+        approvedSet.add(key);
         return {
           tool: call.tool,
           input: call.input,
