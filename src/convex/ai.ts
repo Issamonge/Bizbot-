@@ -7,7 +7,17 @@ import { api } from "./_generated/api";
 import type { DataModel, Id } from "./_generated/dataModel";
 import { vly } from "../lib/vly-integrations";
 import { cleanAssistantText } from "../lib/assistantText";
-import { parseActDecision, isOpenClawStyleRequest, capBuildBudgetMs, canDelegate, formatPlan, scheduleRoutine } from "../lib/openclaw";
+import {
+  applyFileEdit,
+  parseActDecision,
+  parseFileEditInput,
+  isOpenClawStyleRequest,
+  capBuildBudgetMs,
+  canDelegate,
+  formatPlan,
+  scheduleRoutine,
+  searchFileContents,
+} from "../lib/openclaw";
 import {
   acceptanceViews,
   extractDoneWhen,
@@ -2939,7 +2949,7 @@ export const reply = action({
         })) as Array<{ title: string; url: string; snippet: string }>;
         sources = results;
       } else if (decision.mode === "act") {
-        const actDeadline = Date.now() + 220_000;
+        const actDeadline = Date.now() + 180_000;
         actResult = await runActingLoop(
           ctx,
           latestUserMsg.content,
@@ -3631,6 +3641,48 @@ async function executeActTool(
         })) as { path: string; content: string } | null;
         return row ? row.content.slice(0, 1500) : `file not found: ${input.trim()}`;
       }
+      case "file_list": {
+        const rows = (await ctx.runQuery(api.files.list, {})) as Array<{
+          path: string;
+          content: string;
+        }>;
+        return (
+          rows
+            .map((r) => `${r.path} (${r.content.length} chars)`)
+            .join("\n")
+            .slice(0, 1500) || "(no files saved)"
+        );
+      }
+      case "code_search": {
+        const query = input.trim();
+        if (!query) return "code_search needs text to find";
+        const rows = (await ctx.runQuery(api.files.list, {})) as Array<{
+          path: string;
+          content: string;
+        }>;
+        const hits = searchFileContents(rows, query);
+        return hits.length
+          ? hits
+              .map((h) => `${h.path}:${h.line}: ${h.text}`)
+              .join("\n")
+              .slice(0, 1500)
+          : `no matches for: ${query}`;
+      }
+      case "file_edit": {
+        const edit = parseFileEditInput(input);
+        if (!edit) return 'file_edit needs "path: old text => new text"';
+        const row = (await ctx.runQuery(api.files.read, {
+          path: edit.path,
+        })) as { path: string; content: string } | null;
+        if (!row) return `file not found: ${edit.path}`;
+        const updated = applyFileEdit(row.content, edit.find, edit.replace);
+        if (!updated.ok) return updated.error;
+        await ctx.runMutation(api.files.save, {
+          path: edit.path,
+          content: updated.content,
+        });
+        return `file edited: ${edit.path} (${updated.replaced} replacement(s))`;
+      }
       case "delegate": {
         if (!canDelegate(depth, MAX_DELEGATION_DEPTH)) {
           return "delegation depth limit reached; handle the sub-task directly";
@@ -3688,8 +3740,10 @@ async function runActingLoop(
   depth: number = 0,
 ): Promise<{ text: string; failed: boolean }> {
   const observations: string[] = [];
-  const maxSteps = 4;
-  const ACTING_BUDGET_MS = 220_000;
+  const maxSteps = 6;
+  // Stay below the 220s integration-test ceiling so the loop always returns a
+  // summary even when a slow free provider burns time on network calls.
+  const ACTING_BUDGET_MS = 180_000;
   const deadline = deadlineMs ?? Date.now() + ACTING_BUDGET_MS;
   const budget = { calls: 0, max: 8, deadline };
   for (let step = 0; step < maxSteps; step++) {
@@ -3703,12 +3757,17 @@ Available tools:
 - memory_save: input = "kind: content". Saves a fact.
 - file_save: input = "path: content". Saves a file in the app store.
 - file_read: input = path. Reads a saved file.
+- file_list: input = (ignore). Lists saved file paths and sizes.
+- code_search: input = text. Searches saved file contents and returns path:line matches.
+- file_edit: input = "path: old text => new text". Replaces exact text in a saved file.
 - delegate: input = sub-task. Runs a sub-agent for the sub-task and returns its summary.
 - plan: input = task. Returns a numbered step plan. Use before complex actions.
 - schedule: input = "name: description". Stores a recurring routine in the file store.
 - build_tool: input = spec. Builds a full app/tool with tests. USE THIS when the user asks to build or create a tool/app.
 
-APPROVAL: For sensitive actions (saving files, scheduling, building), state the action and its effect in one line before calling the tool so the user can see what will happen.
+CODING WORKFLOW: For code changes, inspect first with file_list and code_search, read with file_read, edit with file_edit or save with file_save, then verify the result. Use plan before complex work and delegate for independent sub-tasks.
+
+APPROVAL: For sensitive actions (saving files, editing files, scheduling, building), state the action and its effect in one line before calling the tool so the user can see what will happen.
 - final: input = final answer to user.
 
 User request: """${userText}"""

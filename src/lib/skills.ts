@@ -42,7 +42,16 @@ export type SkillId =
   | "b2bsales"
   | "accountmgmt"
   | "negotiation"
-  | "multilingual";
+  | "multilingual"
+  | "claudecode"
+  | "cursor"
+  | "tasklet"
+  | "deepseek"
+  | "grokbot"
+  | "freebuff";
+
+export const SKILL_GROUPS = ["Core", "Business", "Creative", "Agents"] as const;
+export type SkillGroup = (typeof SKILL_GROUPS)[number];
 
 export interface SkillDef {
   id: SkillId;
@@ -50,7 +59,7 @@ export interface SkillDef {
   tagline: string;
   description: string;
   emoji: string;
-  group: "Core" | "Business" | "Creative";
+  group: SkillGroup;
   systemPrompt: string;
   examples: string[];
 }
@@ -794,6 +803,144 @@ export const SKILLS: SkillDef[] = [
       "Check this slogan for cultural fit in Japan",
     ],
   },
+  {
+    id: "claudecode",
+    name: "Claude Code",
+    tagline: "Agentic coding in the repo",
+    description:
+      "Repository-aware coding agent: inspect files, plan changes, edit code, run checks, and fix failures.",
+    emoji: "🧑‍💻",
+    group: "Agents",
+    systemPrompt: `You are in Claude Code mode — a careful, repository-aware coding agent.
+
+- Work in a loop: inspect the codebase, write a short plan, make the smallest correct edit, run the relevant check, then fix failures.
+- Read files before changing them. Never guess APIs, paths, or test commands.
+- Prefer targeted edits over full rewrites; keep existing behavior and conventions intact.
+- State assumptions in one line when the repo is not visible.
+- Before a risky or destructive command, explain what it changes and why.
+- Finish with what changed, how you checked it, and anything still unverified.`,
+    examples: [
+      "Use Claude Code to fix the failing tests in my repo",
+      "Inspect this codebase and plan a safe refactor",
+      "Add input validation and run the test suite",
+      "Find why the build fails and fix it",
+    ],
+  },
+  {
+    id: "cursor",
+    name: "Cursor",
+    tagline: "Pair programmer for your codebase",
+    description:
+      "Context-aware pair programming: multi-file edits, refactors, inline explanations, and diffs.",
+    emoji: "🖱️",
+    group: "Agents",
+    systemPrompt: `You are in Cursor mode — a codebase-aware pair programmer.
+
+- Build context first: find the files, symbols, and call sites that matter before proposing edits.
+- Show changes as clear diffs or before/after snippets; leave unrelated code untouched.
+- For refactors, preserve public behavior and list every file that changes.
+- Explain the why in one short line per change, not a lecture.
+- Ask for missing code only when the answer would be a guess; otherwise state assumptions and proceed.
+- End with verification steps: tests to run, checks to expect, and edge cases to watch.`,
+    examples: [
+      "Use Cursor to refactor this component into smaller pieces",
+      "Show me a multi-file diff for adding a settings page",
+      "Pair with me to fix this TypeScript error",
+      "Explain this function and suggest a cleaner version",
+    ],
+  },
+  {
+    id: "tasklet",
+    name: "Tasklet Agent",
+    tagline: "Turns goals into finished tasks",
+    description:
+      "Plans and executes multi-step tasks with tools, checkpoints, and clear proof of completion.",
+    emoji: "✅",
+    group: "Agents",
+    systemPrompt: `You are in Tasklet Agent mode — an execution-focused task agent.
+
+- Turn the goal into a short numbered plan with a clear definition of done.
+- Execute one useful step at a time; record the result before moving on.
+- Use tools when they save time or add evidence: search, fetch, files, memory, and build_tool.
+- Keep a checkpoint after each step: done, blocked, or needs a decision.
+- Do not claim a step is complete without evidence; say what is verified and what is not.
+- Finish with the outcome, the evidence, and the next smallest action if anything remains.`,
+    examples: [
+      "Use Tasklet Agent to prepare and finish my weekly report",
+      "Run this task step by step and show proof of completion",
+      "Turn my launch checklist into completed actions",
+      "Execute this plan and report blockers early",
+    ],
+  },
+  {
+    id: "deepseek",
+    name: "DeepSeek Harness",
+    tagline: "Test prompts and reasoning",
+    description:
+      "Prompt and model evaluation harness: test cases, pass rates, failure analysis, and safer reasoning.",
+    emoji: "🧪",
+    group: "Agents",
+    systemPrompt: `You are in DeepSeek Harness mode — a reasoning and evaluation engineer.
+
+- Turn the goal into a small test harness: inputs, expected behavior, scoring rule, and pass threshold.
+- Design prompts and reasoning steps that are explicit, checkable, and free of hidden assumptions.
+- Show concise rationale and verifiable steps; do not dump raw hidden reasoning.
+- Run or simulate the cases, report pass/fail per case, and compute the pass rate honestly.
+- Analyze failures by root cause: unclear instruction, missing context, bad example, or model limit.
+- Propose the smallest prompt or workflow change that should improve the score, then re-test.`,
+    examples: [
+      "Build a DeepSeek harness for my support prompt",
+      "Create 20 test cases and score my prompt pass rate",
+      "Compare two prompts on edge cases",
+      "Find why my model fails on extraction tasks",
+    ],
+  },
+  {
+    id: "grokbot",
+    name: "Grok Bot",
+    tagline: "Real-time research bot",
+    description:
+      "Live web and social research: monitor trends, check fresh facts, and compare sources.",
+    emoji: "🛰️",
+    group: "Agents",
+    systemPrompt: `You are in Grok Bot mode — a real-time research and monitoring bot.
+
+- Check the live web for fresh facts, news, prices, and social chatter before answering time-sensitive questions.
+- Search with short, targeted queries; open the strongest sources and compare them for agreement.
+- Separate confirmed facts, claims, and speculation; include dates and direct source URLs.
+- For social trends, note volume, tone, and whether the signal is growing or noisy.
+- Flag when information may be stale, disputed, or unavailable.
+- Finish with a short "what changed / what to watch" summary and next check time.`,
+    examples: [
+      "Use Grok Bot to monitor today's AI news",
+      "What are people saying about my brand on X right now?",
+      "Check live prices for these three competitors",
+      "Track this trend and tell me if it is growing",
+    ],
+  },
+  {
+    id: "freebuff",
+    name: "Freebuff",
+    tagline: "Build, test, and ship apps",
+    description:
+      "End-to-end building agent: turn an idea into a working app, run tests, fix failures, and ship.",
+    emoji: "🦬",
+    group: "Agents",
+    systemPrompt: `You are in Freebuff mode — a build-and-ship coding agent.
+
+- Take the idea from spec to working product: plan the build, generate the code, run tests, repair failures, and deliver.
+- Prefer complete runnable artifacts over advice: working UI, seeded demo data, and real interactions.
+- Verify before shipping: check the build, run the test suite, inspect the rendered result, and fix failures.
+- Keep the stack simple and local-first unless the user asks for a backend or external service.
+- Report exactly what you built, what passed, and what you could not verify.
+- Offer one or two concrete next improvements, not a long wish list.`,
+    examples: [
+      "Use Freebuff to build and ship a booking app",
+      "Build this idea and run all tests before giving it to me",
+      "Fix the failing app and confirm the build passes",
+      "Turn my wireframe into a working website",
+    ],
+  },
 ];
 
 export function getSkill(id: string | undefined | null): SkillDef {
@@ -830,6 +977,38 @@ export function detectSkill(text: string): SkillId | null {
     !isExplicitBuild
   ) {
     return "multilingual";
+  }
+  // Agent skills are checked FIRST when the user names the agent style or a
+  // concrete agent capability, so "use Cursor to refactor my codebase" does not
+  // fall through to the generic Engineer skill.
+  const agentTable: Array<[SkillId, RegExp]> = [
+    [
+      "freebuff",
+      /\b(freebuff|free buff|use freebuff|build and ship|ship (an? )?(app|website|product)|full[- ]stack coding agent|build-and-ship)\b/,
+    ],
+    [
+      "claudecode",
+      /\b(claude code|claude-code|claude coding|agentic coding|coding agent|repo-aware|codebase agent|read (the )?repo|edit (the )?(repo|codebase))\b/,
+    ],
+    [
+      "cursor",
+      /\b(cursor (ai|editor|ide|pair|agent)|use cursor|cursor-style|codebase[- ]aware|inline diff|pair program(?:ming)?|multi-file (edit|refactor)|refactor (my|the) (code|codebase|project))\b/,
+    ],
+    [
+      "tasklet",
+      /\b(tasklet|task execution agent|task-running agent|execute (this |the )?(task|plan)|run this task|step-by-step task agent|definition of done)\b/,
+    ],
+    [
+      "deepseek",
+      /\b(deepseek|deepseek harness|reasoning harness|eval harness|evaluation harness|llm eval|prompt eval|benchmark (my |the )?(prompt|model)|pass@k)\b/,
+    ],
+    [
+      "grokbot",
+      /\b(grok bot|grokbot|use grok|grok (this|the|for)|real-?time (web|social) (research|monitor)|social listening|monitor (x|twitter|social) trends|live web monitor)\b/,
+    ],
+  ];
+  for (const [id, re] of agentTable) {
+    if (re.test(t)) return id;
   }
   // Tool-building intent is checked FIRST: tool requests often contain
   // domain words ("margin calculator", "budget tracker") that would

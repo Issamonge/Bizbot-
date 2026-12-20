@@ -16,6 +16,9 @@ export const OPENCLAW_TOOLS = [
   { id: "memory_save", label: "Save a memory", risk: "medium", needsKey: false },
   { id: "file_save", label: "Save a file", risk: "medium", needsKey: false },
   { id: "file_read", label: "Read a file", risk: "low", needsKey: false },
+  { id: "file_list", label: "List saved files", risk: "low", needsKey: false },
+  { id: "code_search", label: "Search saved files", risk: "low", needsKey: false },
+  { id: "file_edit", label: "Edit a saved file", risk: "medium", needsKey: false },
   { id: "delegate", label: "Delegate sub-task", risk: "medium", needsKey: false },
   { id: "plan", label: "Plan steps", risk: "low", needsKey: false },
   { id: "schedule", label: "Schedule a routine", risk: "medium", needsKey: false },
@@ -29,10 +32,16 @@ export function isOpenClawStyleRequest(text: string): boolean {
   const t = (text ?? "").toLowerCase().trim();
   if (!t) return false;
   // Definition questions are not build/act requests.
-  if (/^(what|who|why|how|when|where)\b/.test(t) && /openclaw|agent|acting/.test(t)) {
+  if (
+    /^(what|who|why|how|when|where)\b/.test(t) &&
+    /openclaw|agent|acting|cursor|claude code|tasklet|deepseek|grok|freebuff/.test(t)
+  ) {
     return false;
   }
-  return /\b(openclaw|act(?:ing)?|automate|run (?:a )?task|do it for me|agent that (?:acts|runs|executes)|tool[- ]?using agent)\b/.test(
+  const explicitAgent =
+    /\b(?:use|run|with|via)\s+(?:claude code|claude-code|cursor|tasklet|deepseek(?: harness)?|grok bot|grok|freebuff)\b|\b(?:claude code|cursor|tasklet|deepseek|grok bot|freebuff)\s+(?:mode|agent)\b/;
+  if (explicitAgent.test(t)) return true;
+  return /\b(openclaw|act(?:ing)?|automate|run (?:a |this )?task|do it for me|agent that (?:acts|runs|executes)|tool[- ]?using agent)\b/.test(
     t,
   );
 }
@@ -76,6 +85,66 @@ export function capBuildBudgetMs(
 ): number {
   const remaining = deadlineMs - startedAt;
   return Math.max(0, Math.min(buildBudgetMs, remaining));
+}
+
+/** One saved-file search hit. */
+export interface FileSearchHit {
+  path: string;
+  line: number;
+  text: string;
+}
+
+/** Parse the file_edit tool input: "path: old text => new text". */
+export function parseFileEditInput(
+  input: string,
+): { path: string; find: string; replace: string } | null {
+  const text = (input ?? "").trim();
+  const colon = text.indexOf(":");
+  if (colon <= 0) return null;
+  const path = text.slice(0, colon).trim();
+  const body = text.slice(colon + 1);
+  const arrow = body.indexOf("=>");
+  if (!path || arrow < 0) return null;
+  const find = body.slice(0, arrow).trim();
+  const replace = body.slice(arrow + 2).trim();
+  if (!find) return null;
+  return { path, find, replace };
+}
+
+/** Replace every exact occurrence of find with replace in a saved file. */
+export function applyFileEdit(
+  content: string,
+  find: string,
+  replace: string,
+): { ok: true; content: string; replaced: number } | { ok: false; error: string } {
+  if (!find) return { ok: false, error: "file_edit needs text to find" };
+  const parts = content.split(find);
+  const replaced = parts.length - 1;
+  if (replaced === 0) {
+    return { ok: false, error: "file_edit: text to find was not found" };
+  }
+  return { ok: true, content: parts.join(replace), replaced };
+}
+
+/** Search saved files line by line for a case-insensitive substring. */
+export function searchFileContents(
+  files: Array<{ path: string; content: string }>,
+  query: string,
+  maxHits: number = 12,
+): FileSearchHit[] {
+  const needle = (query ?? "").trim().toLowerCase();
+  if (!needle) return [];
+  const hits: FileSearchHit[] = [];
+  for (const file of files) {
+    const lines = file.content.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i] ?? "";
+      if (!line.toLowerCase().includes(needle)) continue;
+      hits.push({ path: file.path, line: i + 1, text: line.trim().slice(0, 160) });
+      if (hits.length >= maxHits) return hits;
+    }
+  }
+  return hits;
 }
 
 /** True when delegation is still allowed at the given depth. */
@@ -142,9 +211,15 @@ export function openClawStrengthRating(): {
     },
     {
       area: "File / shell / browser",
-      score: 3,
+      score: 4,
       max: 5,
-      note: "In-app file storage (save/read) plus scheduled routines and step plans; no real shell or browser in serverless.",
+      note: "In-app file storage with list, search, read, save and edit tools, plus scheduled routines and step plans; no real shell or browser in serverless.",
+    },
+    {
+      area: "Coding-agent skills",
+      score: 5,
+      max: 5,
+      note: "Claude Code, Cursor, Tasklet Agent, DeepSeek Harness, Grok Bot and Freebuff skills ship in the catalog with routing triggers.",
     },
     {
       area: "Low GPU / API keys",

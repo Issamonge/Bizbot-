@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   SKILLS,
+  SKILL_GROUPS,
   getSkill,
   buildSkillSystemPrompt,
   detectSkill,
@@ -46,11 +47,21 @@ describe("i18n", () => {
 });
 
 describe("SKILLS catalog integrity", () => {
-  test("contains the expanded skills including Tool Builder", () => {
-    expect(SKILLS.length).toBe(33);
+  test("contains the expanded skills including Tool Builder and the agent skills", () => {
+    expect(SKILLS.length).toBe(39);
     const ids = SKILLS.map((s) => s.id);
     expect(ids).toContain("toolbuilder");
     expect(ids).toContain("generalist");
+    for (const id of [
+      "claudecode",
+      "cursor",
+      "tasklet",
+      "deepseek",
+      "grokbot",
+      "freebuff",
+    ]) {
+      expect(ids).toContain(id as SkillId);
+    }
   });
 
   test("skill ids are unique", () => {
@@ -67,7 +78,7 @@ describe("SKILLS catalog integrity", () => {
       expect(s.examples.length).toBeGreaterThan(0);
       expect(s.examples.length).toBeGreaterThanOrEqual(3);
       expect(s.systemPrompt.length).toBeGreaterThan(20);
-      expect(["Core", "Business", "Creative"]).toContain(s.group);
+      expect(SKILL_GROUPS).toContain(s.group);
     }
   });
 
@@ -76,6 +87,30 @@ describe("SKILLS catalog integrity", () => {
     expect(tb.id).toBe("toolbuilder");
     expect(tb.group).toBe("Creative");
     expect(tb.examples.some((e) => /build|make|create/i.test(e))).toBe(true);
+  });
+
+  test("agent skills live in the Agents group and have strong procedures", () => {
+    const agentIds = [
+      "claudecode",
+      "cursor",
+      "tasklet",
+      "deepseek",
+      "grokbot",
+      "freebuff",
+    ] as const;
+    for (const id of agentIds) {
+      const skill = getSkill(id);
+      expect(skill.id).toBe(id);
+      expect(skill.group).toBe("Agents");
+      expect(skill.systemPrompt.length).toBeGreaterThan(250);
+      expect(skill.examples.length).toBeGreaterThanOrEqual(4);
+    }
+    expect(getSkill("claudecode").systemPrompt).toMatch(/inspect|read files/i);
+    expect(getSkill("cursor").systemPrompt).toMatch(/diff|pair programmer/i);
+    expect(getSkill("tasklet").systemPrompt).toMatch(/definition of done|checkpoint/i);
+    expect(getSkill("deepseek").systemPrompt).toMatch(/pass rate|test harness/i);
+    expect(getSkill("grokbot").systemPrompt).toMatch(/live web|source URLs/i);
+    expect(getSkill("freebuff").systemPrompt).toMatch(/build-and-ship|run tests/i);
   });
 });
 
@@ -106,6 +141,34 @@ describe("buildSkillSystemPrompt", () => {
 });
 
 describe("detectSkill", () => {
+  test("routes agent-style requests to the new agent skills", () => {
+    const probes: Array<[string, string]> = [
+      ["Use Claude Code to fix the failing tests in my repo", "claudecode"],
+      ["Inspect this codebase as an agentic coding agent", "claudecode"],
+      ["Use Cursor to refactor this component into smaller pieces", "cursor"],
+      ["show me a multi-file edit diff for my project", "cursor"],
+      ["Use Tasklet Agent to finish my weekly report", "tasklet"],
+      ["run this task step by step with a definition of done", "tasklet"],
+      ["Build a DeepSeek harness for my support prompt", "deepseek"],
+      ["create an eval harness and score my prompt pass rate", "deepseek"],
+      ["Use Grok Bot to monitor today's AI news", "grokbot"],
+      ["set up social listening for my brand", "grokbot"],
+      ["Use Freebuff to build and ship a booking app", "freebuff"],
+      ["I need a build-and-ship coding agent", "freebuff"],
+    ];
+    for (const [text, expected] of probes) {
+      expect(detectSkill(text)).toBe(expected as SkillId);
+    }
+  });
+
+  test("agent triggers do not hijack existing build or chat routes", () => {
+    expect(detectSkill("build me a profit margin calculator")).toBe("toolbuilder");
+    expect(detectSkill("build a landing page for my bakery")).toBe("toolbuilder");
+    expect(detectSkill("write a cold outreach email")).toBe("sales");
+    expect(detectSkill("debug my sql query")).toBe("engineer");
+    expect(detectSkill("translate my sales email into Spanish")).toBe("multilingual");
+  });
+
   test("routes tool-building requests to toolbuilder", () => {
     expect(detectSkill("build me a profit margin calculator")).toBe("toolbuilder");
     expect(detectSkill("I need a tracker for my habits")).toBe("toolbuilder");

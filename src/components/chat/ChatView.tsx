@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/chat/Markdown";
-import { SKILLS, getSkill } from "@/lib/skills";
+import { SKILLS, SKILL_GROUPS, getSkill } from "@/lib/skills";
 import { Files, Wrench } from "lucide-react";
 import type { Doc } from "@/convex/_generated/dataModel";
 import {
@@ -175,7 +175,7 @@ export function ChatView({
                 onClick={() => setPickerOpen(false)}
               />
               <div className="absolute right-0 top-9 z-50 w-72 rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-lg max-h-[70vh] overflow-y-auto">
-                {["Core", "Business", "Creative"].map((group) => (
+                {SKILL_GROUPS.map((group) => (
                   <div key={group} className="mb-1">
                     <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                       {group}

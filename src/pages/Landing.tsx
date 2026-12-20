@@ -205,7 +205,7 @@ export default function Landing() {
           >
             <motion.div variants={item} className="mx-auto max-w-2xl text-center">
               <Badge variant="outline" className="rounded-full border-primary/40 bg-primary/10 text-primary">
-                33 skills, one teammate
+                {SKILLS.length} skills, one teammate
               </Badge>
               <h2 className="mt-4 text-3xl font-bold tracking-tight sm:text-4xl">
                 A whole team, <span className="forje-glow-text">on demand</span>
@@ -418,7 +418,7 @@ export default function Landing() {
                 </p>
                 <ul className="mt-5 space-y-2.5 text-sm text-muted-foreground">
                   {[
-                    "All 33 skills",
+                    `All ${SKILLS.length} skills`,
                     "Builds working tools on request",
                     "Multi-file apps with a real, saving backend",
                     "Remembers your business, so you never repeat yourself",

@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
+  OPENCLAW_TOOLS,
   isOpenClawStyleRequest,
   parseActDecision,
+  parseFileEditInput,
+  applyFileEdit,
+  searchFileContents,
   openClawStrengthRating,
   capBuildBudgetMs,
   canDelegate,
@@ -18,9 +22,14 @@ describe("isOpenClawStyleRequest", () => {
     expect(isOpenClawStyleRequest("automate: search the web for forje and summarize")).toBe(
       true,
     );
+    expect(isOpenClawStyleRequest("use Cursor to refactor my codebase")).toBe(true);
+    expect(isOpenClawStyleRequest("use Freebuff to build and ship an app")).toBe(true);
+    expect(isOpenClawStyleRequest("run this task to update my notes")).toBe(true);
   });
   test("ignores definitions and empty", () => {
     expect(isOpenClawStyleRequest("what is openclaw?")).toBe(false);
+    expect(isOpenClawStyleRequest("what is Cursor?")).toBe(false);
+    expect(isOpenClawStyleRequest("how does Freebuff work?")).toBe(false);
     expect(isOpenClawStyleRequest("")).toBe(false);
   });
 });
@@ -48,6 +57,19 @@ describe("parseActDecision", () => {
   test("parses a tool call", () => {
     const r = parseActDecision('{"tool":"web_search","input":"forje"}');
     expect(r).toEqual({ tool: "web_search", input: "forje" });
+  });
+  test("parses new coding-agent file tools", () => {
+    expect(parseActDecision('{"tool":"file_list","input":""}')).toEqual({
+      tool: "file_list",
+      input: "",
+    });
+    expect(parseActDecision('{"tool":"code_search","input":"createTask"}')).toEqual({
+      tool: "code_search",
+      input: "createTask",
+    });
+    expect(
+      parseActDecision('{"tool":"file_edit","input":"app.js: old => new"}'),
+    ).toEqual({ tool: "file_edit", input: "app.js: old => new" });
   });
   test("parses a final answer", () => {
     const r = parseActDecision('{"final":"done"}');
@@ -130,7 +152,61 @@ describe("openClawStrengthRating", () => {
     const r = openClawStrengthRating();
     expect(r.score).toBeGreaterThan(0);
     expect(r.score).toBeLessThanOrEqual(r.max);
-    expect(r.breakdown.length).toBe(5);
+    expect(r.breakdown.length).toBe(6);
+    expect(r.breakdown.some((b) => b.area === "Coding-agent skills")).toBe(true);
+  });
+  test("exposes coding-agent file tools", () => {
+    const ids = OPENCLAW_TOOLS.map((t) => t.id);
+    expect(ids).toContain("file_list");
+    expect(ids).toContain("code_search");
+    expect(ids).toContain("file_edit");
+  });
+});
+
+describe("file editing and search helpers", () => {
+  test("parseFileEditInput parses path, old text and new text", () => {
+    expect(parseFileEditInput("app.js: const x = 1 => const x = 2")).toEqual({
+      path: "app.js",
+      find: "const x = 1",
+      replace: "const x = 2",
+    });
+  });
+  test("parseFileEditInput rejects malformed input", () => {
+    expect(parseFileEditInput("app.js no colon")).toBeNull();
+    expect(parseFileEditInput("app.js: old text only")).toBeNull();
+    expect(parseFileEditInput("app.js: => new only")).toBeNull();
+    expect(parseFileEditInput("")).toBeNull();
+  });
+  test("applyFileEdit replaces every exact match", () => {
+    const result = applyFileEdit("a + a + b", "a", "x");
+    expect(result).toEqual({ ok: true, content: "x + x + b", replaced: 2 });
+  });
+  test("applyFileEdit reports missing text without changing the file", () => {
+    expect(applyFileEdit("abc", "zzz", "x")).toEqual({
+      ok: false,
+      error: "file_edit: text to find was not found",
+    });
+    expect(applyFileEdit("abc", "", "x")).toEqual({
+      ok: false,
+      error: "file_edit needs text to find",
+    });
+  });
+  test("searchFileContents finds matching lines case-insensitively", () => {
+    const files = [
+      { path: "app.js", content: "const total = 0;\nfunction addItem() { total += 1; }" },
+      { path: "styles.css", content: ".total { color: red; }" },
+    ];
+    expect(searchFileContents(files, "TOTAL")).toEqual([
+      { path: "app.js", line: 1, text: "const total = 0;" },
+      { path: "app.js", line: 2, text: "function addItem() { total += 1; }" },
+      { path: "styles.css", line: 1, text: ".total { color: red; }" },
+    ]);
+    expect(searchFileContents(files, "missing")).toEqual([]);
+    expect(searchFileContents(files, "   ")).toEqual([]);
+  });
+  test("searchFileContents respects maxHits", () => {
+    const files = [{ path: "a.txt", content: "x\nx\nx\nx" }];
+    expect(searchFileContents(files, "x", 2).length).toBe(2);
   });
 });
 
