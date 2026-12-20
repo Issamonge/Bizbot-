@@ -1,11 +1,12 @@
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/chat/Markdown";
 import { SKILLS, SKILL_GROUPS, getSkill } from "@/lib/skills";
-import { Files, Wrench } from "lucide-react";
+import { Files, ListTree, Wrench } from "lucide-react";
 import type { Doc } from "@/convex/_generated/dataModel";
 import {
   ArrowUp,
   Brain,
+  CalendarClock,
   ChevronDown,
   Flame,
   Loader2,
@@ -37,6 +38,7 @@ interface ChatViewProps {
   onOpenArtifact: (artifactId: string) => void;
   onOpenProject: (projectId: string) => void;
   onOpenMemory: () => void;
+  onOpenSchedules: () => void;
 }
 
 /**
@@ -110,6 +112,7 @@ export function ChatView({
   onOpenArtifact,
   onOpenProject,
   onOpenMemory,
+  onOpenSchedules,
 }: ChatViewProps) {
   const [draft, setDraft] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -151,6 +154,16 @@ export function ChatView({
           onClick={onOpenMemory}
         >
           <Brain className="size-4 text-muted-foreground" />
+        </Button>
+        {/* Scheduled routines — see, pause, resume or delete them */}
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-8 shrink-0 cursor-pointer"
+          title="Scheduled routines"
+          onClick={onOpenSchedules}
+        >
+          <CalendarClock className="size-4 text-muted-foreground" />
         </Button>
         {/* Skill picker */}
         <div className="relative">
@@ -348,6 +361,9 @@ function MessageBubble({
         </div>
         <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border border-border/60 bg-card px-4 py-3">
           <Markdown content={message.content} />
+          {message.trace && message.trace.length > 0 && (
+            <TraceTimeline trace={message.trace} />
+          )}
           {message.projectId && (
             <Button
               size="sm"
@@ -371,6 +387,89 @@ function MessageBubble({
         </div>
       </div>
     </motion.div>
+  );
+}
+
+function formatDuration(ms: number): string {
+  if (ms < 1000) return `${ms} ms`;
+  return `${(ms / 1000).toFixed(1)} s`;
+}
+
+/**
+ * Step timeline of an acting run: every tool call, its input, its output and
+ * how long it took. Parallel calls sit under one step.
+ */
+function TraceTimeline({
+  trace,
+}: {
+  trace: NonNullable<Message["trace"]>;
+}) {
+  const totalMs = trace.reduce((sum, s) => sum + s.durationMs, 0);
+  return (
+    <details className="mt-3 rounded-xl border border-border/60 bg-background/40">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-[11px] font-medium text-muted-foreground">
+        <ListTree className="size-3.5" />
+        Run trace · {trace.length} step{trace.length === 1 ? "" : "s"} ·{" "}
+        {formatDuration(totalMs)}
+      </summary>
+      <ol className="space-y-2 border-t border-border/60 px-3 py-2">
+        {trace.map((s, i) => (
+          <li key={`${s.step}-${i}`} className="flex gap-2">
+            <span
+              className={cn(
+                "mt-1.5 size-1.5 shrink-0 rounded-full",
+                s.status === "ok" ? "bg-emerald-500" : "bg-destructive",
+              )}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+                <span className="font-medium">Step {s.step}</span>
+                <span className="text-muted-foreground">{s.label}</span>
+                <span className="ml-auto tabular-nums text-[10px] text-muted-foreground">
+                  {formatDuration(s.durationMs)}
+                </span>
+              </div>
+              {s.detail && (
+                <p className="mt-0.5 break-words text-[10px] text-muted-foreground">
+                  {s.detail}
+                </p>
+              )}
+              {s.calls && s.calls.length > 0 && (
+                <ul className="mt-1 space-y-1">
+                  {s.calls.map((c, ci) => (
+                    <li
+                      key={`${c.tool}-${ci}`}
+                      className="rounded-md border border-border/50 px-2 py-1 text-[10px]"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={cn(
+                            "font-medium",
+                            c.ok ? "text-foreground" : "text-destructive",
+                          )}
+                        >
+                          {c.tool}
+                        </span>
+                        <span className="min-w-0 truncate text-muted-foreground">
+                          {c.input}
+                        </span>
+                        <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">
+                          {formatDuration(c.durationMs)}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 break-words text-muted-foreground/90">
+                        {c.output.slice(0, 240)}
+                        {c.output.length > 240 ? "…" : ""}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+    </details>
   );
 }
 

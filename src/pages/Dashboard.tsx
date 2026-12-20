@@ -3,6 +3,7 @@ import { ChatView } from "@/components/chat/ChatView";
 import { ArtifactPanel } from "@/components/chat/ArtifactPanel";
 import { ProjectPanel } from "@/components/chat/ProjectPanel";
 import { MemoryPanel } from "@/components/chat/MemoryPanel";
+import { SchedulesPanel } from "@/components/chat/SchedulesPanel";
 import { Button } from "@/components/ui/button";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -27,6 +28,7 @@ export default function Dashboard() {
   const [openArtifactId, setOpenArtifactId] = useState<string | null>(null);
   const [openProjectId, setOpenProjectId] = useState<string | null>(null);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [schedulesOpen, setSchedulesOpen] = useState(false);
   const clearStage = useMutation(api.chats.setStage);
 
   const messages = useQuery(
@@ -176,6 +178,7 @@ export default function Dashboard() {
             onOpenArtifact={setOpenArtifactId}
             onOpenProject={setOpenProjectId}
             onOpenMemory={() => setMemoryOpen(true)}
+            onOpenSchedules={() => setSchedulesOpen(true)}
           />
           {/* Built app (multi-file, with a backend) — wins over the tool panel */}
           {openProjectId ? (
@@ -231,6 +234,15 @@ export default function Dashboard() {
       </div>
 
       <MemoryPanel open={memoryOpen} onOpenChange={setMemoryOpen} />
+      <SchedulesPanel
+        open={schedulesOpen}
+        onOpenChange={setSchedulesOpen}
+        onOpenChat={(chatId) => {
+          setActiveChatId(chatId);
+          setSchedulesOpen(false);
+          setSidebarOpen(false);
+        }}
+      />
     </div>
   );
 }
