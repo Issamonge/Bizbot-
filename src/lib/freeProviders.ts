@@ -30,6 +30,8 @@ export interface DirectProvider {
   extraEnv?: string;
   buildModel: string;
   lightModel: string;
+  /** Optional reasoning effort sent to reasoning models (e.g. "low"). */
+  reasoningEffort?: string;
 }
 
 /**
@@ -38,6 +40,18 @@ export interface DirectProvider {
  * (OpenRouter aggregates many upstreams), then the small monthly allowances.
  */
 export const DIRECT_PROVIDERS: DirectProvider[] = [
+  {
+    id: "freeai",
+    label: "FreeAI",
+    baseUrl: "https://www.freeai.com/api/v1",
+    keyEnv: "FREEAI_API_KEY",
+    // The auto/* ids route to the slow nemotron reasoning model, which spends
+    // the whole output budget on hidden reasoning and truncates repairs. This
+    // concrete model finishes a full-file repair in about half the time.
+    buildModel: "cheaperinference/beam-contributor",
+    lightModel: "cheaperinference/beam-contributor",
+    reasoningEffort: "low",
+  },
   {
     id: "gemini",
     label: "Google AI Studio",
@@ -104,7 +118,7 @@ export const DIRECT_PROVIDERS: DirectProvider[] = [
  * user is told how to keep the engine running instead of just when to return.
  */
 export const DIRECT_KEYS_HINT =
-  "To keep building around the clock, add free API keys in the project's Keys tab: GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, MISTRAL_API_KEY, SAMBANOVA_API_KEY (and optionally CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID, or ZAI_API_KEY). Each accepts several keys separated by commas — more keys means more headroom. Get them from your own free accounts at aistudio.google.com, console.groq.com, openrouter.ai, console.mistral.ai, sambanova.ai.";
+  "To keep building around the clock, add free API keys in the project's Keys tab: FREEAI_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY, MISTRAL_API_KEY, SAMBANOVA_API_KEY (and optionally CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID, or ZAI_API_KEY). Each accepts several keys separated by commas — more keys means more headroom. Get them from your own free accounts at freeai.com, aistudio.google.com, console.groq.com, openrouter.ai, console.mistral.ai, sambanova.ai.";
 
 type Env = Record<string, string | undefined>;
 
@@ -191,6 +205,8 @@ async function attemptCall(
   model: string,
   opts: DirectCallOpts,
   fetchImpl: typeof fetch,
+  timeoutMs = 120_000,
+  reasoningEffort?: string,
 ): Promise<Attempt> {
   let res: Response;
   try {
@@ -207,8 +223,11 @@ async function attemptCall(
           ? { temperature: opts.temperature }
           : {}),
         max_tokens: opts.maxTokens,
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
       }),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(
+        Math.max(1000, Math.min(120_000, timeoutMs)),
+      ),
     });
   } catch (err) {
     return {
@@ -251,9 +270,14 @@ export async function callDirectFallback(
   env: Env = process.env,
   fetchImpl: typeof fetch = fetch,
   providers: DirectProvider[] = configuredProviders(env),
-  options: { retryDelayMs?: number } = {},
+  options: { retryDelayMs?: number; deadlineMs?: number } = {},
 ): Promise<DirectResult> {
   const retryDelayMs = options.retryDelayMs ?? 1200;
+  const deadlineMs = options.deadlineMs;
+  /** Time left before the caller's hard deadline (Infinity when unset). */
+  const msLeft = (): number =>
+    deadlineMs === undefined ? Infinity : deadlineMs - Date.now();
+  const TIME_REACHED = "the build time limit was reached";
   const live = preferFirst(providers);
   if (!live.length) {
     return {
@@ -265,6 +289,11 @@ export async function callDirectFallback(
 
   const failures: string[] = [];
   for (const provider of live) {
+    // Never start a provider whose first answer cannot land before the deadline.
+    if (msLeft() <= 1500) {
+      failures.push(`${provider.id}: ${TIME_REACHED}`);
+      break;
+    }
     const keys = keysFor(env, provider).filter((k) => !deadKeys.has(k));
     if (!keys.length) continue;
     const start = roundRobin[provider.id] ?? 0;
@@ -281,11 +310,27 @@ export async function callDirectFallback(
       alternate === primary ? [primary] : [primary, alternate];
 
     outer: for (let i = 0; i < keys.length; i++) {
+      if (msLeft() <= 1500) {
+        failures.push(`${provider.id}: ${TIME_REACHED}`);
+        break;
+      }
       const idx = (start + i) % keys.length;
       const key = keys[idx]!;
       for (const model of models) {
         for (let attempt = 0; attempt < MAX_TRIES_PER_MODEL; attempt++) {
-          const r = await attemptCall(url, key, model, opts, fetchImpl);
+          if (msLeft() <= 1500) {
+            failures.push(`${provider.id}: ${TIME_REACHED}`);
+            break outer;
+          }
+          const r = await attemptCall(
+            url,
+            key,
+            model,
+            opts,
+            fetchImpl,
+            msLeft(),
+            provider.reasoningEffort,
+          );
           if (r.kind === "ok") {
             roundRobin[provider.id] = (idx + 1) % keys.length;
             preferredProviderId = provider.id;
@@ -301,12 +346,21 @@ export async function callDirectFallback(
             break; // try the provider's other model
           }
           if (r.kind === "network") {
-            failures.push(`${provider.id}: ${r.detail}`);
+            failures.push(
+              msLeft() <= 1500
+                ? `${provider.id}: ${TIME_REACHED}`
+                : `${provider.id}: ${r.detail}`,
+            );
             break outer; // the provider itself is unreachable
           }
           // rate / provider error → one short backoff, then next model.
           if (attempt + 1 < MAX_TRIES_PER_MODEL) {
-            await sleep(retryDelayMs * (attempt + 1));
+            const wait = retryDelayMs * (attempt + 1);
+            if (msLeft() <= wait + 1500) {
+              failures.push(`${provider.id}: ${TIME_REACHED}`);
+              break outer;
+            }
+            await sleep(wait);
             continue;
           }
           failures.push(
@@ -322,6 +376,8 @@ export async function callDirectFallback(
 
   return {
     ok: false,
-    error: `All direct fallback providers failed: ${failures.join(" | ").slice(0, 600)}`,
+    error: failures.length
+      ? `All direct fallback providers failed: ${failures.join(" | ").slice(0, 600)}`
+      : TIME_REACHED,
   };
 }

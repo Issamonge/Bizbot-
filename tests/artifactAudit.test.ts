@@ -1,9 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
+  auditAccessibility,
   auditArtifactHtml,
   checkScriptSyntax,
+  clearContrastCache,
+  contrastCacheSize,
+  contrastFindings,
   countSeededRecords,
   formatAuditReport,
+  formatCriticContrastAudit,
   hasBlockingIssues,
   parseCriticReport,
 } from "../src/lib/artifactAudit";
@@ -33,10 +38,10 @@ function goodArtifact(): string {
     "<body>",
     "<header><h1>Gadget Store</h1><p>Hand-picked tools, shipped in 48 hours.</p></header>",
     '<nav><a href="#catalog">Catalog</a> <a href="#about">About</a> <a href="#join">Join</a></nav>',
-    '<section id="catalog"><input id="q" placeholder="Search gadgets"><button id="go">Search</button>',
+    '<section id="catalog"><input id="q" aria-label="Search gadgets" placeholder="Search gadgets"><button id="go">Search</button>',
     '<div id="list" class="grid"></div></section>',
     '<section id="about"><h2>Why us</h2><p>Every gadget is tested in-house for 30 days.</p></section>',
-    '<form id="signup"><input id="email" type="email" required placeholder="you@shop.com">',
+    '<form id="signup"><input id="email" type="email" required aria-label="Email address" placeholder="you@shop.com">',
     '<button type="submit">Get early access</button><p id="err" role="alert"></p></form>',
     "<script>",
     "const products = [",
@@ -83,7 +88,9 @@ describe("auditArtifactHtml", () => {
 
   test("flags a truncated document", () => {
     const html = goodArtifact().replace(/<\/body>\s*<\/html>\s*$/, "");
-    expect(auditArtifactHtml(html).map((i) => i.code)).toContain("unclosed-html");
+    expect(auditArtifactHtml(html).map((i) => i.code)).toContain(
+      "unclosed-html",
+    );
   });
 
   test("flags an unclosed script block", () => {
@@ -139,7 +146,9 @@ describe("auditArtifactHtml", () => {
       /const products = \[[\s\S]*?\];/,
       "const products = [];",
     );
-    const warn = auditArtifactHtml(empty).find((i) => i.code === "no-seed-data");
+    const warn = auditArtifactHtml(empty).find(
+      (i) => i.code === "no-seed-data",
+    );
     expect(warn?.severity).toBe("warning");
   });
 
@@ -330,11 +339,15 @@ describe("checkScriptSyntax", () => {
     ].join("\n");
 
   test("passes valid JavaScript", () => {
-    expect(checkScriptSyntax(doc("const a = 1; function f(){ return a + 1 }"))).toBeNull();
+    expect(
+      checkScriptSyntax(doc("const a = 1; function f(){ return a + 1 }")),
+    ).toBeNull();
   });
 
   test("catches a truncated script as a blocking issue", () => {
-    const issue = checkScriptSyntax(doc("function add(a,b){ return a + b; const x = {"));
+    const issue = checkScriptSyntax(
+      doc("function add(a,b){ return a + b; const x = {"),
+    );
     expect(issue).not.toBeNull();
     expect(issue!.severity).toBe("blocker");
     expect(issue!.code).toBe("js-syntax-error");
@@ -358,5 +371,198 @@ describe("checkScriptSyntax", () => {
   test("empty scripts are not a syntax error", () => {
     expect(checkScriptSyntax(doc("   "))).toBeNull();
     expect(checkScriptSyntax("<!DOCTYPE html><html></html>")).toBeNull();
+  });
+});
+
+describe("auditAccessibility", () => {
+  test("flags low contrast text", () => {
+    const html =
+      "<!DOCTYPE html><html><head><style>body{background:#ffffff;color:#cccccc}</style></head><body>x</body></html>";
+    expect(auditAccessibility(html).map((i) => i.code)).toContain(
+      "low-contrast",
+    );
+  });
+
+  test("checks text on an inherited page background", () => {
+    const html =
+      '<!DOCTYPE html><html><head><style>body{background:#ffffff}.muted{color:#cccccc}</style></head><body><p class="muted">x</p></body></html>';
+    expect(auditAccessibility(html).map((i) => i.code)).toContain(
+      "low-contrast",
+    );
+  });
+
+  test("allows large text at the 3:1 threshold", () => {
+    const html =
+      "<!DOCTYPE html><html><head><style>body{background:#ffffff}h1{color:#949494;font-size:24px}</style></head><body><h1>x</h1></body></html>";
+    expect(auditAccessibility(html).map((i) => i.code)).not.toContain(
+      "low-contrast",
+    );
+  });
+
+  test("flags normal text below 4.5:1", () => {
+    const html =
+      "<!DOCTYPE html><html><head><style>body{background:#ffffff}p{color:#949494;font-size:16px}</style></head><body><p>x</p></body></html>";
+    expect(auditAccessibility(html).map((i) => i.code)).toContain(
+      "low-contrast",
+    );
+  });
+
+  test("supports rgb colors", () => {
+    const html =
+      "<!DOCTYPE html><html><head><style>body{background:#ffffff;color:rgb(200,200,200)}</style></head><body>x</body></html>";
+    expect(auditAccessibility(html).map((i) => i.code)).toContain(
+      "low-contrast",
+    );
+  });
+
+  test("supports hex colors", () => {
+    const html =
+      "<!DOCTYPE html><html><head><style>body{background:#ffffff;color:#cccccc}</style></head><body>x</body></html>";
+    expect(auditAccessibility(html).map((i) => i.code)).toContain(
+      "low-contrast",
+    );
+  });
+
+  test("supports named colors", () => {
+    const html =
+      "<!DOCTYPE html><html><head><style>body{background:white;color:gray}</style></head><body>x</body></html>";
+    expect(auditAccessibility(html).map((i) => i.code)).toContain(
+      "low-contrast",
+    );
+  });
+
+  test("passes good contrast without a warning", () => {
+    const html =
+      "<!DOCTYPE html><html><head><style>body{background:#ffffff;color:#000000}</style></head><body>x</body></html>";
+    expect(auditAccessibility(html).map((i) => i.code)).not.toContain(
+      "low-contrast",
+    );
+  });
+
+  test("flags low contrast inline styles", () => {
+    const html =
+      '<!DOCTYPE html><html><body style="background:#ffffff;color:#cccccc">x</body></html>';
+    expect(auditAccessibility(html).map((i) => i.code)).toContain(
+      "low-contrast",
+    );
+  });
+
+  test("walks inherited inline backgrounds", () => {
+    const html =
+      '<!DOCTYPE html><html><body><div style="background:#000000"><p style="color:#333333">x</p></div></body></html>';
+    expect(auditAccessibility(html).map((i) => i.code)).toContain(
+      "low-contrast",
+    );
+  });
+
+  test("walks class-based inherited backgrounds", () => {
+    const html = [
+      "<!DOCTYPE html><html><head><style>",
+      "body{background:#ffffff}",
+      ".card{background:#000000}",
+      ".muted{color:#333333}",
+      '</style></head><body><div class="card"><p class="muted">x</p></div></body></html>',
+    ].join("");
+    const issue = auditAccessibility(html).find(
+      (i) => i.code === "low-contrast",
+    );
+    expect(issue).toBeDefined();
+    expect(issue?.message).toContain("inherited background");
+  });
+
+  test("checks every element that uses a class, not just the first", () => {
+    // The first .muted sits on a white card and passes. The second sits on a
+    // black card and fails. Checking only the first match hides the real bug.
+    const html = [
+      "<!DOCTYPE html><html><head><style>",
+      "body{background:#ffffff}",
+      ".surface{background:#ffffff}",
+      ".card{background:#000000}",
+      ".muted{color:#333333}",
+      "</style></head><body>",
+      '<div class="surface"><p class="muted">light</p></div>',
+      '<div class="card"><p class="muted">dark</p></div>',
+      "</body></html>",
+    ].join("");
+    const issues = auditAccessibility(html).filter(
+      (i) => i.code === "low-contrast",
+    );
+    expect(issues.length).toBe(1);
+    expect(issues[0]!.message).toContain("inherited background (#000000)");
+  });
+
+  test("uses the element's own class background over its parent's", () => {
+    // A light highlighted row inside a dark card: the row's own rule wins.
+    const html = [
+      "<!DOCTYPE html><html><head><style>",
+      "body{background:#000000}",
+      ".card{background:#000000}",
+      ".muted{color:#333333}",
+      ".highlight{background:#ffffff}",
+      "</style></head><body>",
+      '<div class="card"><p class="muted highlight">x</p></div>',
+      "</body></html>",
+    ].join("");
+    expect(auditAccessibility(html).map((i) => i.code)).not.toContain(
+      "low-contrast",
+    );
+  });
+
+  test("uses the 3:1 large-text threshold on an inherited class background", () => {
+    const html = [
+      "<!DOCTYPE html><html><head><style>",
+      "body{background:#ffffff}",
+      ".card{background:#000000}",
+      ".big{color:#555555;font-size:24px}",
+      '</style></head><body><div class="card"><p class="big">x</p></div></body></html>',
+    ].join("");
+    const issue = auditAccessibility(html).find(
+      (i) => i.code === "low-contrast",
+    );
+    expect(issue).toBeDefined();
+    expect(issue?.message).toContain("large text");
+  });
+
+  test("feeds inherited-background and large-text results to the critic prompt", () => {
+    const html = [
+      "<!DOCTYPE html><html><head><style>",
+      ".card{background:#000000}",
+      ".big{color:#555555;font-size:24px}",
+      '</style></head><body><div class="card"><p class="big">x</p></div></body></html>',
+    ].join("");
+    const section = formatCriticContrastAudit(auditAccessibility(html));
+    expect(section).toContain("computed from the document's CSS");
+    expect(section).toContain("inherited background");
+    expect(section).toContain("large text");
+    expect(section).toContain("3:1 threshold");
+  });
+
+  test("exposes measured colors and ratios for the visual preview", () => {
+    const html =
+      "<!DOCTYPE html><html><head><style>body{background:#ffffff;color:#cccccc}</style></head><body>x</body></html>";
+    const findings = contrastFindings(auditAccessibility(html));
+    expect(findings.length).toBe(1);
+    expect(findings[0]!.foreground).toBe("#cccccc");
+    expect(findings[0]!.background).toBe("#ffffff");
+    expect(findings[0]!.threshold).toBe(4.5);
+    expect(findings[0]!.large).toBe(false);
+    expect(findings[0]!.inherited).toBe(false);
+    expect(findings[0]!.ratio).toBeGreaterThan(1);
+    expect(findings[0]!.ratio).toBeLessThan(4.5);
+  });
+
+  test("caches contrast results by artifact hash", () => {
+    clearContrastCache();
+    const html =
+      "<!DOCTYPE html><html><head><style>body{background:#ffffff;color:#cccccc}</style></head><body>x</body></html>";
+    const first = auditAccessibility(html);
+    expect(contrastCacheSize()).toBe(1);
+    const second = auditAccessibility(html);
+    expect(second).toEqual(first);
+    expect(contrastCacheSize()).toBe(1);
+    auditAccessibility(`${html}\n<!-- changed -->`);
+    expect(contrastCacheSize()).toBe(2);
+    clearContrastCache();
+    expect(contrastCacheSize()).toBe(0);
   });
 });

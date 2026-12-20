@@ -1,6 +1,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import { contrastFindingValidator } from "./schema";
 
 /** List artifacts for a chat, newest first. */
 export const listByChat = query({
@@ -35,10 +36,12 @@ export const getShared = query({
       .unique();
     if (!artifact) return null;
     return {
+      _id: artifact._id,
       title: artifact.title,
       description: artifact.description ?? null,
       version: artifact.version,
       html: artifact.html,
+      shareId: artifact.shareId,
     };
   },
 });
@@ -109,10 +112,23 @@ export const create = mutation({
       ),
     ),
     report: v.optional(v.string()),
+    contrast: v.optional(v.array(contrastFindingValidator)),
+    modelTier: v.optional(v.string()),
   },
   handler: async (
     ctx,
-    { chatId, title, description, html, parentId, tests, testReport, report },
+    {
+      chatId,
+      title,
+      description,
+      html,
+      parentId,
+      tests,
+      testReport,
+      report,
+      contrast,
+      modelTier,
+    },
   ) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Not signed in");
@@ -139,6 +155,8 @@ export const create = mutation({
       tests,
       testReport,
       report,
+      contrast,
+      modelTier,
     });
   },
 });

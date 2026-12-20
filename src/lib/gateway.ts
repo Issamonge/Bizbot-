@@ -48,6 +48,23 @@ export const BUILD_MODEL = "alibaba/qwen3-coder";
 export const LIGHT_MODEL = "alibaba/qwen3.5-flash";
 
 /**
+ * Which class of model wrote the shipped file. "unknown" is a real answer:
+ * only the gateway names its model, so a build the Gemini or direct-key path
+ * answered has no honest tier, and a guess would poison the escalation data.
+ */
+export type ModelTier = "light" | "strong" | "unknown";
+
+/**
+ * The tier of the model that actually answered. The gateway chain can fall
+ * past the preferred id, so the attempt number does not say which model wrote
+ * the file.
+ */
+export function tierForModel(model: string | undefined): ModelTier {
+  if (!model) return "unknown";
+  return model === LIGHT_MODEL ? "light" : "strong";
+}
+
+/**
  * Seconds until the shared daily budget resets, or null when `detail` is not a
  * spend-exhaustion error (in which case the caller SHOULD keep walking the
  * chain, because another model may still work).

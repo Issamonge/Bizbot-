@@ -4,6 +4,7 @@ import {
   callDirectFallback,
   configuredProviders,
   DIRECT_KEYS_HINT,
+  DIRECT_PROVIDERS,
   keysFor,
   resetDirectState,
   type DirectProvider,
@@ -224,6 +225,26 @@ describe("callDirectFallback", () => {
     expect(models).toEqual(["openai/gpt-oss-20b", "openai/gpt-oss-120b"]);
   });
 
+  test("FreeAI uses the fast build model and asks for low reasoning effort", async () => {
+    const freeai = DIRECT_PROVIDERS.find((p) => p.id === "freeai")!;
+    expect(freeai.buildModel).toBe("cheaperinference/beam-contributor");
+    expect(freeai.lightModel).toBe("cheaperinference/beam-contributor");
+    expect(freeai.reasoningEffort).toBe("low");
+    let sent: Record<string, unknown> = {};
+    const fake = (async (_url: string, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return ok({ choices: [{ message: { content: "x" } }] });
+    }) as unknown as typeof fetch;
+    await callDirectFallback(
+      { messages: msg, maxTokens: 5000 },
+      { FREEAI_API_KEY: "k1" },
+      fake,
+      [freeai],
+    );
+    expect(sent.model).toBe("cheaperinference/beam-contributor");
+    expect(sent.reasoning_effort).toBe("low");
+  });
+
   test("env overrides can retarget a provider's models", async () => {
     const env = {
       GROQ_API_KEY: "g1",
@@ -283,5 +304,44 @@ describe("callDirectFallback", () => {
     expect(body.temperature).toBe(0.3);
     expect(body.max_tokens).toBe(500);
     expect(body.messages).toEqual(msg);
+  });
+
+  test("does not start a call after the deadline has passed", async () => {
+    let calls = 0;
+    const fake = (async () => {
+      calls++;
+      return ok({ choices: [{ message: { content: "late" } }] });
+    }) as unknown as typeof fetch;
+    const r = await callDirectFallback(
+      { messages: msg, maxTokens: 100 },
+      { GEMINI_API_KEY: "k1" },
+      fake,
+      [gemini],
+      { deadlineMs: Date.now() - 1000 },
+    );
+    expect(r.ok).toBe(false);
+    expect(calls).toBe(0);
+  });
+
+  test("aborts a slow call at the deadline and does not retry", async () => {
+    let calls = 0;
+    const slow = (async (_url: string, init?: RequestInit) => {
+      calls++;
+      await new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(new Error("aborted")),
+        );
+      });
+      return ok({ choices: [{ message: { content: "never" } }] });
+    }) as unknown as typeof fetch;
+    const r = await callDirectFallback(
+      { messages: msg, maxTokens: 100 },
+      { GEMINI_API_KEY: "k1" },
+      slow,
+      [gemini],
+      { deadlineMs: Date.now() + 1800 },
+    );
+    expect(r.ok).toBe(false);
+    expect(calls).toBe(1);
   });
 });

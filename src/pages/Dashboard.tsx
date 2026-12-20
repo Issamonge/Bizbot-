@@ -184,6 +184,7 @@ export default function Dashboard() {
                 <ProjectPanel
                   project={projects?.find((p) => p._id === openProjectId) ?? null}
                   onClose={() => setOpenProjectId(null)}
+                  onOpenProject={(id) => setOpenProjectId(id)}
                   className="h-full"
                 />
               </div>
@@ -196,6 +197,7 @@ export default function Dashboard() {
                   <ProjectPanel
                     project={projects?.find((p) => p._id === openProjectId) ?? null}
                     onClose={() => setOpenProjectId(null)}
+                    onOpenProject={(id) => setOpenProjectId(id)}
                     className="h-full"
                   />
                 </div>

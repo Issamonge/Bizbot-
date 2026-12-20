@@ -6,6 +6,7 @@ import {
   BUILD_MODEL,
   LIGHT_MODEL,
   MODEL_CHAIN,
+  tierForModel,
 } from "../src/lib/gateway";
 
 // Captured verbatim from the live gateway while the daily budget was spent.
@@ -41,6 +42,26 @@ describe("the model chain", () => {
 
   test("never sends a build to a model flagged as policy-blocked on this key", () => {
     expect(MODEL_CHAIN.join(" ")).not.toContain("openai/");
+  });
+});
+
+describe("tierForModel", () => {
+  test("reads the tier from the model that answered", () => {
+    expect(tierForModel(BUILD_MODEL)).toBe("strong");
+    expect(tierForModel(LIGHT_MODEL)).toBe("light");
+  });
+
+  test("treats any other gateway model as the strong tier", () => {
+    for (const id of MODEL_CHAIN) {
+      expect(tierForModel(id)).toBe(id === LIGHT_MODEL ? "light" : "strong");
+    }
+  });
+
+  test("says unknown when no provider named its model", () => {
+    // The Gemini and direct-key paths never report a model id. Labelling
+    // those builds light or strong would be a guess, not a measurement.
+    expect(tierForModel(undefined)).toBe("unknown");
+    expect(tierForModel("")).toBe("unknown");
   });
 });
 
