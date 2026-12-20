@@ -16,10 +16,38 @@ import {
   cleanAssistantText,
   stripHtmlDocuments,
 } from "../src/lib/assistantText";
+import {
+  detectLanguage,
+  LOCALIZED_SKILL_TRIGGERS,
+  SUPPORTED_LANGUAGES,
+} from "../src/lib/i18n";
+
+describe("i18n", () => {
+  test("detects the user's language from scripts and common words", () => {
+    expect(detectLanguage("Traduce mi correo al español")).toBe("es");
+    expect(detectLanguage("Übersetze meine Landingpage für morgen")).toBe("de");
+    expect(detectLanguage("Traduire mon email pour demain")).toBe("fr");
+    expect(detectLanguage("翻译这封邮件")).toBe("zh");
+    expect(detectLanguage("ترجمة البريد")).toBe("ar");
+    expect(detectLanguage("Tafsiri barua hii kwa Kiswahili")).toBe("sw");
+    expect(detectLanguage("Hindura iyi baruwa kuri Kinyarwanda")).toBe("rw");
+    expect(detectLanguage("Hindura iyi baruwa kuri Kirundi")).toBe("rn");
+    expect(detectLanguage("hello there")).toBe("en");
+  });
+
+  test("language list has unique codes", () => {
+    const codes = SUPPORTED_LANGUAGES.map((l) => l.code);
+    expect(new Set(codes).size).toBe(codes.length);
+    expect(codes).toContain("en");
+    expect(codes).toContain("sw");
+    expect(codes).toContain("rw");
+    expect(codes).toContain("rn");
+  });
+});
 
 describe("SKILLS catalog integrity", () => {
-  test("contains the 13 skills including Tool Builder", () => {
-    expect(SKILLS.length).toBe(13);
+  test("contains the expanded skills including Tool Builder", () => {
+    expect(SKILLS.length).toBe(33);
     const ids = SKILLS.map((s) => s.id);
     expect(ids).toContain("toolbuilder");
     expect(ids).toContain("generalist");
@@ -37,6 +65,7 @@ describe("SKILLS catalog integrity", () => {
       expect(s.description.length).toBeGreaterThan(0);
       expect(s.emoji.length).toBeGreaterThan(0);
       expect(s.examples.length).toBeGreaterThan(0);
+      expect(s.examples.length).toBeGreaterThanOrEqual(3);
       expect(s.systemPrompt.length).toBeGreaterThan(20);
       expect(["Core", "Business", "Creative"]).toContain(s.group);
     }
@@ -92,6 +121,183 @@ describe("detectSkill", () => {
 
   test("returns null for unmatched general chat", () => {
     expect(detectSkill("hello there, how are you today?")).toBeNull();
+  });
+
+  test("routes new agent and automation skills", () => {
+    const probes: Array<[string, string]> = [
+      ["create an agent for support", "agentbuilder"],
+      ["create a reusable skill", "skillbuilder"],
+      ["schedule a weekly routine", "scheduler"],
+      ["lead capture and qualify prospects", "leadgen"],
+      ["sync contacts into CRM", "crmsync"],
+      ["ai workflow to summarize tickets", "aiworkflow"],
+      ["qualify a new inbound lead for my SaaS", "b2bsales"],
+      ["build an account plan for my top customer", "accountmgmt"],
+      ["negotiate a discount request from a buyer", "negotiation"],
+      ["translate my sales email into Spanish", "multilingual"],
+      ["orchestrate multiple agents", "projectmanager"],
+      ["manage my tools inventory", "operations"],
+      ["develop an agent system", "engineer"],
+      ["connect a third-party integration", "automation"],
+      ["automated welcome drip email", "marketer"],
+      ["build a KPI dashboard report", "analyst"],
+    ];
+    for (const [text, expected] of probes) {
+      expect(detectSkill(text)).toBe(expected);
+    }
+  });
+
+  test("tightened b2bsales triggers keep existing sales and customer success matches", () => {
+    expect(detectSkill("write a cold outreach email")).toBe("sales");
+    expect(detectSkill("how do I handle the too expensive objection")).toBe("negotiation");
+    expect(detectSkill("draft a QBR agenda")).toBe("customersuccess");
+    expect(detectSkill("Write a QBR agenda for a key account")).toBe("customersuccess");
+    expect(detectSkill("build an account plan for my key customer")).toBe("accountmgmt");
+    expect(detectSkill("customer success retention plan")).toBe("customersuccess");
+    expect(detectSkill("help me qualify a prospect")).toBeNull();
+    expect(detectSkill("qualify a new inbound lead for my SaaS")).toBe("b2bsales");
+    expect(detectSkill("b2b enterprise sales pipeline")).toBe("b2bsales");
+  });
+
+  test("tightened multilingual triggers keep their own and existing matches", () => {
+    expect(detectSkill("translate my sales email into Spanish")).toBe("multilingual");
+    expect(detectSkill("localize my landing page for Germany")).toBe("multilingual");
+    expect(detectSkill("Reply to a French customer in French")).toBe("multilingual");
+    expect(detectSkill("build a landing page for my bakery")).toBe("toolbuilder");
+    expect(detectSkill("build a translation app for my shop")).not.toBe("multilingual");
+    expect(detectSkill("Traduce mi landing page al español")).toBe("multilingual");
+    expect(detectSkill("write a blog post about coffee")).toBe("writer");
+    expect(detectSkill("how do I handle a refund request")).toBe("support");
+  });
+
+  test("routes localized requests into multilingual and b2bsales", () => {
+    expect(detectSkill("Traduce mi correo de ventas al español")).toBe("multilingual");
+    expect(detectSkill("Übersetze meine Landingpage ins Deutsche")).toBe("multilingual");
+    expect(detectSkill("Traduire mon email commercial en français")).toBe("multilingual");
+    expect(detectSkill("Ventas B2B para mi empresa")).toBe("b2bsales");
+    expect(detectSkill("Qualifier un prospect pour mon SaaS")).toBe("b2bsales");
+    expect(detectSkill("Qualifizieren Sie einen Lead für mein Produkt")).toBe("b2bsales");
+    expect(detectSkill("Tafsiri barua hii kwa Kiswahili")).toBe("multilingual");
+    expect(detectSkill("Hindura iyi baruwa kuri Kinyarwanda")).toBe("multilingual");
+    expect(detectSkill("Hindura iyi baruwa kuri Kirundi")).toBe("multilingual");
+    expect(detectSkill("mauzo kwa makampuni kwa bidhaa zangu")).toBe("b2bsales");
+  });
+
+  test("routes Swahili requests to the common skills", () => {
+    const probes: Array<[string, string]> = [
+      ["Nisaidie na malalamiko ya mteja", "support"],
+      ["Andaa usaili kwa mfanyakazi mpya", "hr"],
+      ["Andika mkataba wa ushirikiano", "legal"],
+      ["Tengeneza bajeti ya mwezi", "finance"],
+      ["Uchambuzi wa takwimu za mwaka", "analyst"],
+      ["Andaa kampeni ya matangazo", "marketer"],
+      ["Mauzo kwa makampuni ya teknolojia", "b2bsales"],
+      ["Andika barua baridi kwa wateja", "sales"],
+      ["Nisaidie na mazungumzo ya bei", "negotiation"],
+      ["Kukamata wateja watarajiwa", "leadgen"],
+      ["Mpango wa kuhifadhi wateja", "customersuccess"],
+      ["Andaa mpango wa mradi", "projectmanager"],
+      ["Weka kikumbusho cha kila wiki", "scheduler"],
+      ["Mtiririko wa AI wa kusoma nyaraka", "aiworkflow"],
+      ["Mtiririko wa kazi wa malipo", "automation"],
+      ["Duka la mtandaoni la nguo", "ecommerce"],
+      ["Tafuta maneno muhimu kwa tovuti", "seo"],
+      ["Mpango wa mitandao ya kijamii", "social"],
+      ["Kalenda ya maudhui kwa mwezi", "content"],
+      ["Andika makala kuhusu kahawa", "writer"],
+      ["Chagua rangi za chapa yangu", "designer"],
+      ["Kurekebisha hitilafu katika msimbo wangu", "engineer"],
+      ["Utafiti wa soko la kahawa", "researcher"],
+      ["Mahitaji ya bidhaa kwa kipengele kipya", "product"],
+      ["Andaa orodha ya ukaguzi", "operations"],
+      ["Tengeneza chatbot kwa duka langu", "agentbuilder"],
+      ["Unda ujuzi mpya kwa timu", "skillbuilder"],
+      ["Andaa taarifa kwa vyombo vya habari", "pr"],
+      ["Sawazisha CRM na fomu zangu", "crmsync"],
+      ["Tafsiri barua hii kwa Kiswahili", "multilingual"],
+    ];
+    for (const [text, expected] of probes) {
+      expect(detectSkill(text)).toBe(expected as SkillId);
+    }
+  });
+
+  test("routes Kinyarwanda requests to the common skills", () => {
+    const probes: Array<[string, string]> = [
+      ["Nkeneye ubufasha ku bakiriya", "support"],
+      ["Tangiza ikiganiro cy'akazi", "hr"],
+      ["Andika amasezerano y'ubufatanye", "legal"],
+      ["Ikora ingengo y'imari y'ukwezi", "finance"],
+      ["Isesengura ry'imibare y'ubucuruzi", "analyst"],
+      ["Tegura ubukangurambaga bw'ibyamamaza", "marketer"],
+      ["Kugurisha ku masosiyete", "b2bsales"],
+      ["Kugurisha ibicuruzwa byanjye", "sales"],
+      ["Kuganira ku giciro cy'ubucuruzi", "negotiation"],
+      ["Gushaka abakiriya bazaza", "leadgen"],
+      ["Kubungabunga abakiriya banjye", "customersuccess"],
+      ["Igenamigambi ry'umushinga wanjye", "projectmanager"],
+      ["Shyiraho ibutsa buri cyumweru", "scheduler"],
+      ["Mtiririko wa AI mu kazi", "aiworkflow"],
+      ["Guhuza sisitemu zanjye", "automation"],
+      ["Gurisha ku iduka kuri interineti", "ecommerce"],
+      ["Shakisha amagambo y'ibanze", "seo"],
+      ["Inkuru zo ku mbuga nkoranyambaga", "social"],
+      ["Kalendari y'ibikubiyemo", "content"],
+      ["Kwandika ingingo ku buhinzi", "writer"],
+      ["Hitamo amabara y'igishushanyo", "designer"],
+      ["Gukemura ikibazo muri porogaramu", "engineer"],
+      ["Ubushakashatsi ku isoko", "researcher"],
+      ["Ibisabwa ku gicuruzwa gishya", "product"],
+      ["SOP y'ibikorwa by'amaduka", "operations"],
+      ["Tengeneza chatbot y'amakuru", "agentbuilder"],
+      ["Unda ujuzi mpya", "skillbuilder"],
+      ["Tangaza mu itangazamakuru", "pr"],
+      ["Hindura iyi baruwa kuri Kinyarwanda", "multilingual"],
+    ];
+    for (const [text, expected] of probes) {
+      expect(detectSkill(text)).toBe(expected as SkillId);
+    }
+  });
+
+  test("routes Rundi (Kirundi) requests to the common skills", () => {
+    const probes: Array<[string, string]> = [
+      ["Nkeneye ubufasha ku bakiriya", "support"],
+      ["Tangiza ikiganiro c'akazi", "hr"],
+      ["Andika amasezerano y'ubufatanye", "legal"],
+      ["Ikora ingengo y'imari", "finance"],
+      ["Isesengura ry'imibare", "analyst"],
+      ["Tegura ubukangurambaga", "marketer"],
+      ["Kugurisha ku masosiyete", "b2bsales"],
+      ["Kugurisha ibicuruzwa", "sales"],
+      ["Kuganira ku giciro", "negotiation"],
+      ["Gushaka abakiriya bazaza", "leadgen"],
+      ["Kubungabunga abakiriya", "customersuccess"],
+      ["Igenamigambi ry'umushinga", "projectmanager"],
+      ["Shyiraho ibutsa", "scheduler"],
+      ["Mtiririko wa AI", "aiworkflow"],
+      ["Guhuza sisitemu", "automation"],
+      ["Iduka kuri interineti", "ecommerce"],
+      ["Shakisha amagambo y'ibanze", "seo"],
+      ["Amakuru ku mbuga nkoranyambaga", "social"],
+      ["Kalendari y'ibikubiyemo", "content"],
+      ["Kwandika ingingo", "writer"],
+      ["Hitamo amabara", "designer"],
+      ["Gukemura ikibazo muri porogaramu", "engineer"],
+      ["Ubushakashatsi ku isoko", "researcher"],
+      ["Ibisabwa ku gicuruzwa", "product"],
+      ["SOP y'ibikorwa", "operations"],
+      ["Tengeneza chatbot", "agentbuilder"],
+      ["Unda ujuzi mpya", "skillbuilder"],
+      ["Tangaza mu itangazamakuru", "pr"],
+      ["Hindura iyi baruwa kuri Kirundi", "multilingual"],
+    ];
+    for (const [text, expected] of probes) {
+      expect(detectSkill(text)).toBe(expected as SkillId);
+    }
+  });
+
+  test("localized trigger table has no duplicate skill ids", () => {
+    const ids = LOCALIZED_SKILL_TRIGGERS.map(([id]) => id);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 
   test("every detectable id exists in the catalog", () => {
