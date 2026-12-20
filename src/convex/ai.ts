@@ -21,6 +21,16 @@ import {
   searchFileContents,
 } from "../lib/openclaw";
 import {
+  testSkillSpec,
+  buildSkillImprovementPrompt,
+  parseImprovedSkill,
+  fallbackSkillSpec,
+} from "../lib/skillTests";
+import {
+  runDeepResearch,
+  isDeepResearchRequest,
+} from "../lib/deepResearch";
+import {
   acceptanceViews,
   extractDoneWhen,
   parseCriterionVerdicts,
@@ -28,6 +38,7 @@ import {
   type CriterionVerdict,
 } from "../lib/acceptance";
 import { normalizePlanKey, hashPlanKey } from "../lib/planCache";
+import { requiresApproval as requiresApprovalTool } from "../lib/toolApproval";
 import {
   AGENT_APP_GUIDANCE,
   AGENT_APP_PLAN_NOTE,
@@ -306,7 +317,7 @@ function errorMessage(err: unknown): string {
 }
 
 interface RouterDecision {
-  mode: "answer" | "research" | "learn_skill" | "build_tool" | "act";
+  mode: "answer" | "research" | "learn_skill" | "build_tool" | "act" | "deep_research";
   skillId?: string;
   customSkillId?: string;
   searchQuery?: string;
@@ -333,7 +344,10 @@ async function routeRequest(
   customSkillNames: string[],
   hasArtifact: boolean,
 ): Promise<RouterDecision> {
-  // Deterministic pre-check #0: acting/automating requests take priority.
+  // Deterministic pre-check #0: deep research takes priority.
+  if (isDeepResearchRequest(userText)) return { mode: "deep_research" };
+
+  // Deterministic pre-check #1: acting/automating requests take priority.
   const forcedAct =
     /^\s*automate\s*:/i.test(userText) || isOpenClawStyleRequest(userText);
   if (forcedAct) return { mode: "act" };
@@ -369,12 +383,14 @@ Decide how to handle the request:
 - "learn_skill": the user asks for a capability/role/skill that is NOT in the lists above (e.g. "act as a YouTube growth strategist", "be my real-estate analyst"). Pick "learn_skill" when no listed skill fits the requested expertise.
 - "build_tool": the user wants a usable artifact — an interactive tool (calculator, generator, tracker, planner, dashboard, form, converter, game), a website / web app / landing page / portfolio they can open and use, OR a chatbot / AI assistant / agent app that chats and acts for them. Also pick this when the request modifies/extends a tool or website built earlier in this conversation (e.g. "add a tip field", "make it dark mode", "it's empty, add products"). Include "toolSpec": a 1-2 sentence spec of what to build or change.
 - "act": the user asks Forje to ACT or AUTOMATE a task now (research a topic, fetch a page, remember a fact, or run a multi-step agent task) rather than just answer or build. Trigger words: "act", "automate", "do it for me", "run this task", "research and summarize X".
+- "deep_research": the user asks for a thorough, multi-source research task with source checking and citations. Trigger words: "deep research", "research in depth", "research thoroughly", "deep-dive research".
 
 Respond with ONLY a JSON object, no prose:
 {"mode":"answer","skillId":"<builtin id or omit>","customSkillId":"<one of the custom skill names or omit>"}
 {"mode":"research","skillId":"<best builtin id or omit>","searchQuery":"<3-8 word web search>"}
 {"mode":"learn_skill","searchQuery":"<3-8 word web search for the new domain>"}
 {"mode":"build_tool","toolSpec":"<what to build or change>"}
+{"mode":"deep_research"}
 
 Reply with the JSON object ONLY — no explanations, no thinking process, no markdown fences.`;
 
@@ -398,7 +414,7 @@ Reply with the JSON object ONLY — no explanations, no thinking process, no mar
     }
     const parsed = JSON.parse(match[0]) as RouterDecision;
     if (
-      !["answer", "research", "learn_skill", "build_tool", "act"].includes(parsed.mode)
+      !["answer", "research", "learn_skill", "build_tool", "act", "deep_research"].includes(parsed.mode)
     ) {
       return { mode: "answer" };
     }
@@ -417,12 +433,12 @@ async function designSkillFromResearch(
     .map((s, i) => `[${i + 1}] ${s.title} (${s.url})\n${s.snippet}`)
     .join("\n\n");
 
+  const fallbackSpec = fallbackSkillSpec("Web Specialist");
   const fallback: LearnedSkillSpec = {
-    name: "Web Specialist",
-    tagline: "Learned from live web research",
-    emoji: "🌐",
-    systemPrompt:
-      "You are a helpful specialist. Use best practices for the user's domain and answer with structured markdown.",
+    name: fallbackSpec.name,
+    tagline: fallbackSpec.tagline,
+    emoji: fallbackSpec.emoji ?? "🌐",
+    systemPrompt: fallbackSpec.systemPrompt,
   };
 
   const result = await completeModel({
@@ -454,7 +470,7 @@ Respond with ONLY this JSON shape:
   const systemPrompt =
     typeof parsed.systemPrompt === "string" ? parsed.systemPrompt : "";
   if (!name || systemPrompt.length < 40) return fallback;
-  return {
+  const spec: LearnedSkillSpec = {
     name: name.slice(0, 40),
     tagline:
       typeof parsed.tagline === "string" && parsed.tagline.trim().length > 2
@@ -466,6 +482,9 @@ Respond with ONLY this JSON shape:
         : fallback.emoji,
     systemPrompt: systemPrompt.slice(0, 2000),
   };
+  const report = testSkillSpec(spec);
+  if (!report.passed) return fallback;
+  return spec;
 }
 
 /** The Builder's system prompt (shared by initial builds and continuations). */
@@ -2620,6 +2639,14 @@ export const reply = action({
     learnedSkillName: string | null;
     builtArtifactId: string | null;
     builtProjectId: string | null;
+    pendingApproval: { tool: string; input: string } | null;
+    paused: boolean;
+    resumeState?: {
+      step: number;
+      callsUsed: number;
+      observations: string[];
+      trace: TraceStepRec[];
+    };
   }> => {
     const chat = await ctx.runQuery(api.chats.get, { chatId });
     if (!chat) throw new Error("Chat not found");
@@ -2672,7 +2699,13 @@ export const reply = action({
       text: string;
       failed: boolean;
       trace: TraceStepRec[];
+      pendingApproval?: { tool: string; input: string };
+      step: number;
+      callsUsed: number;
+      observations: string[];
     } | null = null;
+    let deepReport: string | null = null;
+    let deepTrace: TraceStepRec[] = [];
     /** What the agent planned, built, ran and tested — shown after the build. */
     let buildFacts: BuildFact[] = [];
 
@@ -2954,12 +2987,55 @@ export const reply = action({
           numResults: 5,
         })) as Array<{ title: string; url: string; snippet: string }>;
         sources = results;
+      } else if (decision.mode === "deep_research") {
+        const research = await runDeepResearch({
+          question: latestUserMsg.content,
+          search: async (q: string) =>
+            (await ctx.runAction(api.research.webSearch, {
+              query: q,
+              numResults: 6,
+            })) as Array<{ title: string; url: string; snippet: string }>,
+          fetchPage: async (url: string) => {
+            const res = await fetch(url, {
+              signal: AbortSignal.timeout(8000),
+              headers: { "User-Agent": "Mozilla/5.0 (compatible; ForjeAssistant/1.0)" },
+            });
+            if (!res.ok) throw new Error(`fetch ${res.status}`);
+            const html = await res.text();
+            return html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 4000);
+          },
+          complete: async (prompt: string) => {
+            const r = await completeModel({
+              messages: [{ role: "user", content: prompt }],
+              temperature: 0.3,
+              maxTokens: 1600,
+              preferred: LIGHT_MODEL,
+            });
+            return { ok: r.ok, text: r.ok ? r.text : "" };
+          },
+        });
+        deepReport = research.answer;
+        deepTrace = research.trace.map((s) => ({
+          step: s.step,
+          kind: "tool" as const,
+          label: s.label,
+          detail: s.detail,
+          status: s.status,
+          startedAt: Date.now() - s.durationMs,
+          durationMs: s.durationMs,
+        }));
+        sources = research.sources.map((s) => ({
+          title: s.title,
+          url: s.url,
+          snippet: s.snippet,
+        }));
       } else if (decision.mode === "act") {
         const actDeadline = Date.now() + 180_000;
         const actRun = await runActingLoop({
           ctx,
           userText: latestUserMsg.content,
           memoryBrief,
+          approved: [],
           buildTool: async (spec: string) => {
             const built = await buildAnything(
               spec,
@@ -2986,6 +3062,10 @@ export const reply = action({
           text: actRun.text,
           failed: actRun.failed,
           trace: actRun.trace,
+          pendingApproval: actRun.pendingApproval,
+          step: actRun.step,
+          callsUsed: actRun.callsUsed,
+          observations: actRun.observations,
         };
       }
 
@@ -3031,7 +3111,9 @@ export const reply = action({
     }
 
     let completion;
-    if (actResult) {
+    if (deepReport) {
+      completion = { text: deepReport, failed: false };
+    } else if (actResult) {
       completion = actResult;
     } else {
       completion = await complete(system, contextMessages);
@@ -3046,6 +3128,7 @@ export const reply = action({
       !builtTool &&
       !builtProject &&
       !toolBuildFailed &&
+      !deepReport &&
       !completion.failed &&
       shouldBuildInstead(latestUserMsg.content, completion.text)
     ) {
@@ -3097,15 +3180,16 @@ export const reply = action({
       builtTitle && buildFacts.length
         ? `\n\n${formatBuildReport(builtTitle, buildFacts)}`
         : "";
+    const baseText = completion.failed
+      ? completion.text
+      : cleanAssistantText(completion.text);
     const content =
-      (completion.failed
-        ? completion.text
-        : cleanAssistantText(completion.text)) +
+      baseText +
       reportBlock +
       (learnedNewSkill && customSpec
         ? `\n\n> 🧠 **New skill learned: ${customSpec.emoji} ${customSpec.name}** — it's now in your skill picker for every future chat.`
         : "") +
-      formatSources(sources);
+      (deepReport ? "" : formatSources(sources));
 
     await finish(
       ctx,
@@ -3119,7 +3203,11 @@ export const reply = action({
       sources,
       builtTool ? builtTool.id : undefined,
       builtProject ? builtProject.id : undefined,
-      actResult?.trace.length ? actResult.trace : undefined,
+      actResult?.trace.length
+        ? actResult.trace
+        : deepTrace.length
+          ? deepTrace
+          : undefined,
     );
     await clearStage();
 
@@ -3127,6 +3215,87 @@ export const reply = action({
       learnedSkillName: learnedNewSkill && customSpec ? customSpec.name : null,
       builtArtifactId: builtTool?.id ?? null,
       builtProjectId: builtProject?.id ?? null,
+      pendingApproval: actResult?.pendingApproval ?? null,
+      paused: Boolean(actResult?.pendingApproval),
+      resumeState: actResult?.pendingApproval
+        ? {
+            step: actResult.step,
+            callsUsed: actResult.callsUsed,
+            observations: actResult.observations,
+            trace: actResult.trace,
+          }
+        : undefined,
+    };
+  },
+});
+
+export const resumeActing = action({
+  args: {
+    chatId: v.id("chats"),
+    approved: v.boolean(),
+    tool: v.string(),
+    input: v.string(),
+    step: v.number(),
+    callsUsed: v.number(),
+    observations: v.array(v.string()),
+    trace: v.array(v.any()),
+  },
+  handler: async (ctx, args) => {
+    const chat = await ctx.runQuery(api.chats.get, { chatId: args.chatId });
+    if (!chat) return { ok: false, error: "chat not found" };
+    const messages = await ctx.runQuery(api.chats.listMessages, { chatId: args.chatId });
+    const latestUserMsg = [...messages].reverse().find((m: any) => m.role === "user");
+    if (!latestUserMsg) return { ok: false, error: "no user message" };
+
+    let memoryBrief: string | null = null;
+    try {
+      const memories = await ctx.runQuery(api.memory.list, {});
+      memoryBrief = formatMemory(memories) || null;
+    } catch {
+      memoryBrief = null;
+    }
+
+    const approved = args.approved ? [`${args.tool}::${args.input}`] : [];
+    const actRun = await runActingLoop({
+      ctx,
+      userText: latestUserMsg.content,
+      memoryBrief,
+      approved,
+      deadlineMs: Date.now() + 180_000,
+      chatId: args.chatId,
+      resume: {
+        step: args.step,
+        callsUsed: args.callsUsed,
+        observations: args.observations,
+        trace: args.trace as any,
+      },
+    });
+
+    if (!actRun.pendingApproval && actRun.text) {
+      await ctx.runMutation(api.chats.appendAssistantMessage, {
+        chatId: args.chatId,
+        content: actRun.text,
+        skill: "generalist",
+        error: actRun.failed,
+        trace: actRun.trace,
+      });
+    }
+
+    return {
+      ok: true,
+      text: actRun.text,
+      failed: actRun.failed,
+      pendingApproval: actRun.pendingApproval ?? null,
+      paused: Boolean(actRun.pendingApproval),
+      resumeState: actRun.pendingApproval
+        ? {
+            step: actRun.step,
+            callsUsed: actRun.callsUsed,
+            observations: actRun.observations,
+            trace: actRun.trace,
+          }
+        : undefined,
+      trace: actRun.trace,
     };
   },
 });
@@ -3890,6 +4059,8 @@ interface ActingRunOptions {
   chatId?: Id<"chats">;
   /** Set for scheduled jobs, which have no signed-in identity. */
   userId?: Id<"users">;
+  /** Tool calls the user has approved, keyed as "tool::input". */
+  approved?: string[];
   /** Resume a saved job from its first unfinished step. */
   resume?: {
     step: number;
@@ -3905,6 +4076,7 @@ interface ActingRunResult {
   text: string;
   failed: boolean;
   paused: boolean;
+  pendingApproval?: { tool: string; input: string };
   step: number;
   callsUsed: number;
   observations: string[];
@@ -3939,14 +4111,18 @@ async function runActingLoop(
   const sliceSteps = opts.resume?.sliceSteps ?? Number.POSITIVE_INFINITY;
   let stepsThisSlice = 0;
 
+  const approvedSet = new Set(opts.approved ?? []);
+  const approvalKey = (tool: string, input: string) => `${tool}::${input}`;
   const result = (
     text: string,
     failed: boolean,
     paused = false,
+    pendingApproval?: { tool: string; input: string },
   ): ActingRunResult => ({
     text,
     failed,
     paused,
+    pendingApproval,
     step,
     callsUsed: budget.calls,
     observations,
@@ -3996,6 +4172,27 @@ async function runActingLoop(
     // Every call in the batch starts together: independent searches and
     // sub-agents run in parallel instead of one after another.
     const calls = decision.calls;
+    // Approval gate: medium/high risk tools need explicit user approval.
+    const pending = calls.find(
+      (c) => requiresApprovalTool(c.tool) && !approvedSet.has(approvalKey(c.tool, c.input)),
+    );
+    if (pending) {
+      trace.push({
+        step: step + 1,
+        kind: "tool",
+        label: pending.tool,
+        detail: pending.input.slice(0, 160),
+        status: "ok",
+        startedAt,
+        durationMs: 0,
+      });
+      return result(
+        `Approval needed for ${pending.tool}: ${pending.input}`,
+        false,
+        true,
+        { tool: pending.tool, input: pending.input },
+      );
+    }
     const outcomes: TraceCallRec[] = await Promise.all(
       calls.map(async (call) => {
         const t0 = Date.now();
@@ -4131,6 +4328,92 @@ export const runJob = internalAction({
         trace: job.trace,
       });
       return { ok: false, step: job.step };
+    }
+  },
+});
+
+/** Improve a learned skill: propose an update, test it, save only if tests pass. */
+export const improveSkill = action({
+  args: {
+    id: v.id("customSkills"),
+    feedback: v.optional(v.string()),
+  },
+  handler: async (
+    ctx,
+    { id, feedback },
+  ): Promise<{
+    saved: boolean;
+    version?: number;
+    name?: string;
+    report: { passed: boolean; results: Array<{ name: string; ok: boolean; error?: string; detail?: string }>; score: number; summary: string };
+    error?: string;
+  }> => {
+    const skill = await ctx.runQuery(api.customSkills.get, { id });
+    if (!skill) {
+      return {
+        saved: false,
+        report: { passed: false, results: [], score: 0, summary: "skill not found" },
+        error: "Skill not found",
+      };
+    }
+    const previous = {
+      name: skill.name,
+      tagline: skill.tagline,
+      emoji: skill.emoji,
+      systemPrompt: skill.systemPrompt,
+      sources: skill.sources,
+    };
+    const prompt = buildSkillImprovementPrompt(previous, feedback);
+    const res = await completeModel({
+      messages: [{ role: "user", content: prompt }],
+      temperature: 0.3,
+      maxTokens: 1600,
+      preferred: LIGHT_MODEL,
+    });
+    if (!res.ok) {
+      return {
+        saved: false,
+        report: { passed: false, results: [], score: 0, summary: "model unavailable" },
+        error: res.error,
+      };
+    }
+    const proposal = parseImprovedSkill(res.text, previous);
+    if (!proposal) {
+      return {
+        saved: false,
+        report: { passed: false, results: [], score: 0, summary: "no valid proposal" },
+        error: "The model did not return a valid skill update.",
+      };
+    }
+    const preCheck = testSkillSpec(proposal, previous);
+    if (!preCheck.passed) {
+      return {
+        saved: false,
+        report: preCheck,
+        error: "Proposed skill failed tests; kept the current version.",
+      };
+    }
+    try {
+      const saved = await ctx.runMutation(api.customSkills.saveImprovement, {
+        id,
+        name: proposal.name,
+        tagline: proposal.tagline,
+        systemPrompt: proposal.systemPrompt,
+        emoji: proposal.emoji,
+        note: feedback?.slice(0, 200) ?? "Improved after use",
+      });
+      return {
+        saved: true,
+        version: saved.version,
+        name: proposal.name,
+        report: saved.report,
+      };
+    } catch (e) {
+      return {
+        saved: false,
+        report: preCheck,
+        error: e instanceof Error ? e.message : String(e),
+      };
     }
   },
 });

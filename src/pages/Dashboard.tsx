@@ -1,5 +1,6 @@
 import { ChatSidebar } from "@/components/chat/ChatSidebar";
 import { ChatView } from "@/components/chat/ChatView";
+import { ToolApprovalDialog } from "@/components/chat/ToolApprovalDialog";
 import { ArtifactPanel } from "@/components/chat/ArtifactPanel";
 import { ProjectPanel } from "@/components/chat/ProjectPanel";
 import { MemoryPanel } from "@/components/chat/MemoryPanel";
@@ -21,9 +22,19 @@ export default function Dashboard() {
   const deleteChat = useMutation(api.chats.remove);
   const appendUser = useMutation(api.chats.appendUserMessage);
   const runAi = useAction(api.ai.reply);
+  const resumeActing = useAction(api.ai.resumeActing);
+  const improveSkill = useAction(api.ai.improveSkill);
 
   const [activeChatId, setActiveChatId] = useState<Id<"chats"> | null>(null);
   const [pending, setPending] = useState(false);
+  const [approval, setApproval] = useState<{
+    tool: string;
+    input: string;
+    step: number;
+    callsUsed: number;
+    observations: string[];
+    trace: unknown[];
+  } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [openArtifactId, setOpenArtifactId] = useState<string | null>(null);
   const [openProjectId, setOpenProjectId] = useState<string | null>(null);
@@ -65,19 +76,37 @@ export default function Dashboard() {
       }
       setPending(true);
       await appendUser({ chatId, content: text });
-      const result = await runAi({ chatId });
-      const learned = (result as { learnedSkillName?: string | null } | null)
-        ?.learnedSkillName;
+      const result = (await runAi({ chatId })) as {
+        learnedSkillName?: string | null;
+        builtArtifactId?: string | null;
+        builtProjectId?: string | null;
+        pendingApproval?: { tool: string; input: string } | null;
+        resumeState?: {
+          step: number;
+          callsUsed: number;
+          observations: string[];
+          trace: unknown[];
+        };
+      } | null;
+      const learned = result?.learnedSkillName;
       if (learned) {
         toast.success(`🧠 Learned new skill: ${learned}`, {
           description: "It's now in your skill picker for future chats.",
         });
       }
-      const builtId = (result as { builtArtifactId?: string | null } | null)
-        ?.builtArtifactId;
-      const builtProject = (
-        result as { builtProjectId?: string | null } | null
-      )?.builtProjectId;
+      if (result?.pendingApproval && result.resumeState) {
+        setApproval({
+          tool: result.pendingApproval.tool,
+          input: result.pendingApproval.input,
+          step: result.resumeState.step,
+          callsUsed: result.resumeState.callsUsed,
+          observations: result.resumeState.observations,
+          trace: result.resumeState.trace,
+        });
+        return;
+      }
+      const builtId = result?.builtArtifactId ?? null;
+      const builtProject = result?.builtProjectId ?? null;
       if (builtProject) {
         setOpenProjectId(builtProject);
       } else if (builtId) {
@@ -92,6 +121,58 @@ export default function Dashboard() {
       if (chatId) {
         void clearStage({ chatId }).catch(() => {});
       }
+    }
+  };
+
+  const handleApprovalDecision = async (approved: boolean) => {
+    if (!approval || !activeChatId) {
+      setApproval(null);
+      return;
+    }
+    const { tool, input, step, callsUsed, observations, trace } = approval;
+    setApproval(null);
+    setPending(true);
+    try {
+      const res = (await resumeActing({
+        chatId: activeChatId,
+        approved,
+        tool,
+        input,
+        step,
+        callsUsed,
+        observations,
+        trace,
+      })) as {
+        pendingApproval?: { tool: string; input: string } | null;
+        resumeState?: {
+          step: number;
+          callsUsed: number;
+          observations: string[];
+          trace: unknown[];
+        };
+        builtArtifactId?: string | null;
+        builtProjectId?: string | null;
+      } | null;
+      if (res?.pendingApproval && res.resumeState) {
+        setApproval({
+          tool: res.pendingApproval.tool,
+          input: res.pendingApproval.input,
+          step: res.resumeState.step,
+          callsUsed: res.resumeState.callsUsed,
+          observations: res.resumeState.observations,
+          trace: res.resumeState.trace,
+        });
+        return;
+      }
+      const builtId = res?.builtArtifactId ?? null;
+      const builtProject = res?.builtProjectId ?? null;
+      if (builtProject) setOpenProjectId(builtProject);
+      else if (builtId) setOpenArtifactId(builtId);
+    } catch {
+      toast.error("Approval failed. Please try again.");
+    } finally {
+      setPending(false);
+      if (activeChatId) void clearStage({ chatId: activeChatId }).catch(() => {});
     }
   };
 
@@ -130,6 +211,29 @@ export default function Dashboard() {
       toast("Chat deleted");
     } catch {
       toast.error("Delete failed.");
+    }
+  };
+
+  const handleImproveSkill = async (id: string) => {
+    try {
+      const res = (await improveSkill({
+        id: id as Id<"customSkills">,
+        feedback: undefined,
+      })) as {
+        saved: boolean;
+        version?: number;
+        error?: string;
+        report?: { summary: string };
+      };
+      if (res.saved) {
+        toast.success(`Skill improved to v${res.version}`, {
+          description: res.report?.summary,
+        });
+      } else {
+        toast.error(res.error ?? "Skill update failed tests.");
+      }
+    } catch {
+      toast.error("Could not improve the skill.");
     }
   };
 
@@ -179,6 +283,7 @@ export default function Dashboard() {
             onOpenProject={setOpenProjectId}
             onOpenMemory={() => setMemoryOpen(true)}
             onOpenSchedules={() => setSchedulesOpen(true)}
+            onImproveSkill={(id) => void handleImproveSkill(id)}
           />
           {/* Built app (multi-file, with a backend) — wins over the tool panel */}
           {openProjectId ? (
@@ -234,6 +339,12 @@ export default function Dashboard() {
       </div>
 
       <MemoryPanel open={memoryOpen} onOpenChange={setMemoryOpen} />
+      <ToolApprovalDialog
+        open={approval !== null}
+        tool={approval?.tool ?? ""}
+        input={approval?.input ?? ""}
+        onDecision={(approved) => void handleApprovalDecision(approved)}
+      />
       <SchedulesPanel
         open={schedulesOpen}
         onOpenChange={setSchedulesOpen}

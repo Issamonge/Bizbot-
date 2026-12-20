@@ -3,6 +3,8 @@ import { isBuildRequest } from "./skills";
 import { isOpenClawStyleRequest, parseActBatch, parseIntervalMs, applyFileEdit, searchFileContents } from "./openclaw";
 import { testSkillSpec } from "./skillTests";
 import { evaluateSource, checkSources, validateCitations, repairCitations, isDeepResearchRequest as isDeepResearch, planResearch, findGaps, runDeepResearch } from "./deepResearch";
+import { requiresApproval, partitionApprovals } from "./toolApproval";
+import { runSandboxedCode } from "./codeSandbox";
 
 export interface EvalTask {
   id: string;
@@ -141,6 +143,25 @@ export const EVAL_TASKS: EvalTask[] = [
   { id: "srcc-6", category: "source_check", name: "gov domain is trusted", run: () => {
     const s = evaluateSource({ title: "Gov report", url: "https://data.gov/report", snippet: "A long enough snippet that describes the topic in detail for the reader." });
     return s.trusted;
+  } },
+  { id: "appr-1", category: "tool_approval", name: "medium and high risk tools require approval", run: () => {
+    return requiresApproval("file_edit") && requiresApproval("web_fetch") && !requiresApproval("web_search");
+  } },
+  { id: "appr-2", category: "tool_approval", name: "partitionApprovals splits calls", run: () => {
+    const { auto, pending } = partitionApprovals([
+      { tool: "web_search" },
+      { tool: "file_edit" },
+      { tool: "plan" },
+    ]);
+    return auto.length === 2 && pending.length === 1;
+  } },
+  { id: "sbx-1", category: "sandbox", name: "sandbox runs JavaScript", run: async () => {
+    const r = await runSandboxedCode({ code: "console.log(6 * 7);", language: "javascript", timeoutMs: 5000 });
+    return r.ok && r.stdout.trim() === "42";
+  } },
+  { id: "sbx-2", category: "sandbox", name: "sandbox times out", run: async () => {
+    const r = await runSandboxedCode({ code: "while(true){}", language: "javascript", timeoutMs: 200 });
+    return r.timedOut;
   } },
 
   // research plan

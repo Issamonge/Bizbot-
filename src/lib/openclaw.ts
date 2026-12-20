@@ -18,11 +18,11 @@ export const OPENCLAW_TOOLS = [
   { id: "file_read", label: "Read a file", risk: "low", needsKey: false },
   { id: "file_list", label: "List saved files", risk: "low", needsKey: false },
   { id: "code_search", label: "Search saved files", risk: "low", needsKey: false },
-  { id: "file_edit", label: "Edit a saved file", risk: "medium", needsKey: false },
+  { id: "file_edit", label: "Edit a saved file", risk: "high", needsKey: false },
   { id: "delegate", label: "Delegate sub-task", risk: "medium", needsKey: false },
   { id: "plan", label: "Plan steps", risk: "low", needsKey: false },
-  { id: "schedule", label: "Schedule a routine", risk: "medium", needsKey: false },
-  { id: "build_tool", label: "Build an app/tool", risk: "low", needsKey: true },
+  { id: "schedule", label: "Schedule a routine", risk: "high", needsKey: false },
+  { id: "build_tool", label: "Build an app/tool", risk: "high", needsKey: true },
 ] as const;
 
 export type OpenClawToolId = (typeof OPENCLAW_TOOLS)[number]["id"];
