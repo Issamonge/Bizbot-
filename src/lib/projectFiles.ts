@@ -56,7 +56,7 @@ RULES:
 - index.html must be a COMPLETE document (<!DOCTYPE html> … </html>) whose markup carries every \`id\` your JavaScript needs. Link your own files: \`<link rel="stylesheet" href="styles.css">\` and \`<script src="app.js"></script>\`.
 - Put ALL JavaScript in app.js and ALL CSS in styles.css. No inline <script> or <style> in index.html except the Forje data client.
 - Absolute local paths only: "app.js", "styles.css". No CDN, no frameworks, no build step, no imports.
-- No file may be left with a placeholder or a comment saying what should go there.`;
+- No file may be left with a placeholder or a comment saying what should go there.\n- You may add a functions.js file defining custom backend functions (see the builder prompt).`;
 
 /** Short planning-step instructions for project builds. */
 export const PROJECT_PLAN_NOTE =
@@ -365,6 +365,91 @@ export function hasProjectBlockers(issues: ArtifactIssue[]): boolean {
 /** Format project issues for the repair prompt. */
 export function formatProjectIssues(issues: ArtifactIssue[]): string[] {
   return issues.map((i) => `- [${i.severity}] ${i.message}`);
+}
+
+/**
+ * Pull custom backend functions out of a `functions.js` file.
+ *
+ * Format (one per function):
+ *   // @function <name> <query|mutation>
+ *   async function <name>(ctx, args) { ...body... }
+ *
+ * Returns the function bodies, which Forje stores and runs on the backend.
+ */
+export function parseProjectFunctions(source: string): Array<{
+  name: string;
+  kind: string;
+  code: string;
+}> {
+  const out: Array<{ name: string; kind: string; code: string }> = [];
+  if (typeof source !== "string" || !source.trim()) return out;
+  const re = /\/\/\s*@function\s+([A-Za-z_$][\w$]*)\s+(query|mutation)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(source)) !== null) {
+    const name = m[1]!;
+    const kind = m[2]!;
+    // Skip a function we already captured (duplicate marker).
+    if (out.some((f) => f.name === name)) continue;
+    const after = source.slice(m.index);
+    const fnRe = new RegExp(
+      "function\\s+" + name + "\\s*\\([^)]*\\)\\s*\\{",
+    );
+    const fnMatch = fnRe.exec(after);
+    if (!fnMatch) continue;
+    const bodyStart = fnMatch.index + fnMatch[0].length;
+    // Walk to the matching close brace, ignoring braces inside strings,
+    // template literals and comments so a body containing "}" does not
+    // truncate early.
+    let depth = 1;
+    let i = bodyStart;
+    let closed = false;
+    while (i < after.length && depth > 0) {
+      const ch = after[i];
+      if (ch === '"' || ch === "'" || ch === "`") {
+        const quote = ch;
+        i++;
+        while (i < after.length) {
+          const c = after[i];
+          if (c === "\\") {
+            i += 2;
+            continue;
+          }
+          if (c === quote) {
+            i++;
+            break;
+          }
+          i++;
+        }
+        continue;
+      }
+      if (ch === "/" && after[i + 1] === "/") {
+        const nl = after.indexOf("\n", i);
+        i = nl === -1 ? after.length : nl;
+        continue;
+      }
+      if (ch === "/" && after[i + 1] === "*") {
+        const end = after.indexOf("*/", i + 2);
+        i = end === -1 ? after.length : end + 2;
+        continue;
+      }
+      if (ch === "{") depth++;
+      else if (ch === "}") {
+        depth--;
+        if (depth === 0) {
+          closed = true;
+          i++;
+          break;
+        }
+      }
+      i++;
+    }
+    if (!closed) continue;
+    const body = after.slice(bodyStart, i - 1).trim();
+    if (body && body.length <= 60_000) {
+      out.push({ name, kind, code: body });
+    }
+  }
+  return out;
 }
 
 /** Best-effort title from index.html. */

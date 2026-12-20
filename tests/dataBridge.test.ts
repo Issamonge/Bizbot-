@@ -58,7 +58,7 @@ describe("buildDataClient", () => {
 
   test("exposes the documented API on window", () => {
     const client = buildDataClient("k");
-    for (const method of ["list:", "save:", "remove:", "clear:"]) {
+    for (const method of ["list:", "save:", "remove:", "clear:", "call:"]) {
       expect(client).toContain(method);
     }
     expect(client).toContain("window.DB = DB");
@@ -162,5 +162,32 @@ describe("parseBridgeResponse", () => {
 
   test("rejects foreign messages", () => {
     expect(parseBridgeResponse({ id: "x", ok: true })).toBeNull();
+  });
+});
+
+describe("parseBridgeRequest call op", () => {
+  const base = {
+    channel: BRIDGE_CHANNEL,
+    source: "forje-artifact",
+    app: "bloom-42",
+    id: "bloom-42-1",
+    op: "call",
+    collection: "_fn",
+    name: "double",
+    args: { n: 4 },
+  };
+
+  test("accepts a call naming a function", () => {
+    expect(parseBridgeRequest(base)).toMatchObject({ op: "call", name: "double", args: { n: 4 } });
+  });
+
+  test("rejects a call with no function name", () => {
+    const noName = { ...base };
+    delete (noName as Record<string, unknown>).name;
+    expect(parseBridgeRequest(noName)).toBeNull();
+  });
+
+  test("rejects a call naming an invalid identifier", () => {
+    expect(parseBridgeRequest({ ...base, name: "1bad" })).toBeNull();
   });
 });

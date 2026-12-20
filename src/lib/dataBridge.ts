@@ -18,7 +18,7 @@
 /** Wire format shared by the generated client and the host window. */
 export const BRIDGE_CHANNEL = "forje:data";
 
-export type BridgeOp = "list" | "put" | "del" | "clear";
+export type BridgeOp = "list" | "put" | "del" | "clear" | "call";
 
 export interface BridgeRequest {
   id: string;
@@ -28,6 +28,10 @@ export interface BridgeRequest {
   collection: string;
   recordId?: string;
   value?: unknown;
+  /** For the "call" op: name of the custom backend function to run. */
+  name?: string;
+  /** For the "call" op: arguments passed to that function. */
+  args?: unknown;
 }
 
 export interface BridgeResponse {
@@ -37,7 +41,7 @@ export interface BridgeResponse {
   error?: string;
 }
 
-const OPS: BridgeOp[] = ["list", "put", "del", "clear"];
+const OPS: BridgeOp[] = ["list", "put", "del", "clear", "call"];
 
 /** Stable, storage-safe namespace for one app's data. */
 export function makeAppKey(seed: string): string {
@@ -64,12 +68,16 @@ export function buildDataClient(appKey: string): string {
   var KEY = "forje.db." + APP;
   var seq = 0;
   var pending = {};
+  // The preview supplies storage, but a frame with a different document can
+  // still refuse it. Keep the same data in memory so the app still saves,
+  // lists and deletes instead of losing rows.
+  var memory = null;
 
   function readAll() {
-    try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { return {}; }
+    try { return JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { return memory || {}; }
   }
   function writeAll(data) {
-    try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {}
+    try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { memory = data; }
   }
   function framed() {
     try {
@@ -93,6 +101,9 @@ export function buildDataClient(appKey: string): string {
       writeAll(data);
       return Promise.resolve(null);
     }
+    if (op === "call") {
+      return Promise.reject(new Error("custom functions need the Forje backend"));
+    }
     data[args.collection] = [];
     writeAll(data);
     return Promise.resolve([]);
@@ -113,7 +124,8 @@ export function buildDataClient(appKey: string): string {
       };
       window.parent.postMessage({
         channel: CHANNEL, source: "forje-artifact", app: APP, id: id,
-        op: op, collection: args.collection, recordId: args.recordId, value: args.value
+        op: op, collection: args.collection, recordId: args.recordId, value: args.value,
+        name: args.name, args: args.args
       }, "*");
     });
   }
@@ -133,7 +145,8 @@ export function buildDataClient(appKey: string): string {
     remove: function (collection, id) {
       return rpc("del", { collection: collection, recordId: id });
     },
-    clear: function (collection) { return rpc("clear", { collection: collection }); }
+    clear: function (collection) { return rpc("clear", { collection: collection }); },
+    call: function (name, args) { return rpc("call", { collection: "_fn", name: name, args: args }); }
   };
   window.DB = DB;
 })();`;
@@ -162,6 +175,12 @@ export function parseBridgeRequest(data: unknown): BridgeRequest | null {
   if (typeof id !== "string" || !id || id.length > 120) return null;
   const app = data.app;
   if (typeof app !== "string" || !/^[a-zA-Z0-9-]{1,48}$/.test(app)) return null;
+  const name =
+    typeof data.name === "string" && /^[A-Za-z_$][A-Za-z0-9_$]{0,47}$/.test(data.name)
+      ? data.name
+      : undefined;
+  // A "call" op must name a function; otherwise drop it.
+  if (op === "call" && !name) return null;
   return {
     id,
     app,
@@ -169,6 +188,8 @@ export function parseBridgeRequest(data: unknown): BridgeRequest | null {
     collection,
     recordId: typeof data.recordId === "string" ? data.recordId.slice(0, 120) : undefined,
     value: data.value,
+    name,
+    args: data.args,
   };
 }
 
@@ -208,7 +229,7 @@ Use it like this:
 - \`await DB.list("tasks")\` → array of records (each has \`id\`).
 - \`await DB.save("tasks", record)\` → insert or update; every record needs a unique \`id\`.
 - \`await DB.remove("tasks", id)\` → delete one.
-- \`await DB.clear("tasks")\` → empty a collection.
+- \`await DB.clear("tasks")\` → empty a collection.\n- \`await DB.call("name", args)\` → run a custom backend function (query or mutation) the project defined for this app; its result is returned.
 - Load a collection on start-up and render it; save on every create/edit/delete. Data then persists in the owner's Forje account across reloads and devices, and falls back to this browser on a shared link.
 - Seed demo records the first time a collection is empty (write them through DB.save so they are real, deletable records), never a parallel in-memory array that shadows the store.`;
 }

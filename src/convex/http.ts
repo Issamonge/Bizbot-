@@ -3,6 +3,7 @@ import { auth } from "./auth";
 import { api } from "./_generated/api";
 import { fileForRequest, contentKind, distAssets } from "./distFiles";
 import { bundleProject } from "../lib/projectFiles";
+import { withErrorReporter } from "../lib/errorReporter";
 
 /**
  * Forje is served by its own backend: this router hosts the SPA (built by
@@ -11,8 +12,8 @@ import { bundleProject } from "../lib/projectFiles";
  * endpoints. SPA and API share one origin; no separate static host needed.
  *
  * Public URLs:
- *   https://industrious-basilisk-603.convex.site/   (HTTP serving domain)
- *   https://industrious-basilisk-603.convex.cloud/  (also routed here)
+ *   https://opulent-ermine-467.eu-west-1.convex.site/   (HTTP serving domain)
+ *   https://opulent-ermine-467.eu-west-1.convex.cloud/  (also routed here)
  *
  * Auth's HTTP routes (/.well-known/*) are exact paths, so they coexist with
  * the "/" prefix catch-all below — Convex resolves exact routes first.
@@ -47,14 +48,15 @@ http.route({
         headers: { "Content-Type": "text/plain; charset=utf-8" },
       });
     }
-    return new Response(shared.html, {
+    const html = withErrorReporter(shared.html, { shareId });
+    return new Response(html, {
       status: 200,
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "public, max-age=0, must-revalidate",
         "X-Robots-Tag": "noindex",
         "Content-Security-Policy":
-          "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'",
+          "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'",
       },
     });
   }),
@@ -81,13 +83,14 @@ http.route({
       });
     }
     const shared = await ctx.runQuery(api.projects.getShared, { shareId });
-    const html = shared ? bundleProject(shared.files, shared.appKey) : null;
-    if (!shared || !html) {
+    const bundled = shared ? bundleProject(shared.files, shared.appKey) : null;
+    if (!shared || !bundled) {
       return new Response("This link is no longer available.", {
         status: 404,
         headers: { "Content-Type": "text/plain; charset=utf-8" },
       });
     }
+    const html = withErrorReporter(bundled, { shareId, appKey: shared.appKey });
     return new Response(html, {
       status: 200,
       headers: {
@@ -95,7 +98,7 @@ http.route({
         "Cache-Control": "public, max-age=0, must-revalidate",
         "X-Robots-Tag": "noindex",
         "Content-Security-Policy":
-          "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'",
+          "default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'",
       },
     });
   }),
@@ -126,7 +129,36 @@ http.route({
   pathPrefix: "/",
   method: "GET",
   handler: httpActionGeneric(async (_ctx, request) => {
+    // Share links are path-based (`/a/<id>`, `/p/<id>`) and already work on
+    // any host Convex serves, including one registered custom domain.
     return serveEmbedded(new URL(request.url).pathname);
+  }),
+});
+
+// Runtime error reporting from shipped apps (shared pages / custom domains).
+http.route({
+  path: "/errors",
+  method: "POST",
+  handler: httpActionGeneric(async (ctx, request) => {
+    try {
+      const body = await request.json();
+      if (!body || typeof body !== "object") {
+        return new Response("bad request", { status: 400 });
+      }
+      const b = body as Record<string, unknown>;
+      await ctx.runMutation(api.errors.report, {
+        artifactId: typeof b.artifactId === "string" ? (b.artifactId as any) : undefined,
+        projectId: typeof b.projectId === "string" ? (b.projectId as any) : undefined,
+        shareId: typeof b.shareId === "string" ? b.shareId : undefined,
+        appKey: typeof b.appKey === "string" ? b.appKey : undefined,
+        message: typeof b.message === "string" ? b.message : "Unknown error",
+        stack: typeof b.stack === "string" ? b.stack : undefined,
+        url: typeof b.url === "string" ? b.url : undefined,
+      });
+    } catch {
+      // ignore malformed reports
+    }
+    return new Response(null, { status: 204 });
   }),
 });
 

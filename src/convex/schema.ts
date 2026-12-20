@@ -15,6 +15,16 @@ export const roleValidator = v.union(
 );
 export type Role = Infer<typeof roleValidator>;
 
+/** One measured contrast result, drawn as a swatch in the report tab. */
+export const contrastFindingValidator = v.object({
+  foreground: v.string(),
+  background: v.string(),
+  ratio: v.number(),
+  threshold: v.number(),
+  large: v.boolean(),
+  inherited: v.boolean(),
+});
+
 const schema = defineSchema(
   {
     ...authTables,
@@ -88,7 +98,15 @@ const schema = defineSchema(
       ),
       // Step-by-step summary of the autonomous build (plan/build/test/fix).
       report: v.optional(v.string()),
-    }).index("by_chat", ["chatId"])
+      // Measured low-contrast pairs, for the visual preview in the report tab.
+      contrast: v.optional(v.array(contrastFindingValidator)),
+      // The model that actually answered for the shipped build: "light" for
+      // the cheap model, "strong" for any other gateway model, "unknown" when
+      // the provider did not name it (Gemini, direct keys). Used to tune the
+      // escalation thresholds from real builds, so never guessed.
+      modelTier: v.optional(v.string()),
+    })
+      .index("by_chat", ["chatId"])
       .index("by_user", ["userId"])
       .index("by_share", ["shareId"]),
 
@@ -121,6 +139,9 @@ const schema = defineSchema(
         ),
       ),
       report: v.optional(v.string()),
+      contrast: v.optional(v.array(contrastFindingValidator)),
+      /** Same meaning as on artifacts: the model that answered, never a guess. */
+      modelTier: v.optional(v.string()),
       shareId: v.optional(v.string()),
     })
       .index("by_chat", ["chatId"])
@@ -143,6 +164,62 @@ const schema = defineSchema(
       .index("by_collection", ["userId", "appKey", "collection"])
       .index("by_record", ["userId", "appKey", "collection", "recordId"]),
 
+    // Custom backend functions a project defines (queries/mutations) beyond
+    // the generic data client. Stored per (userId, appKey) and executed by
+    // the appfunctions module on the owner's behalf.
+    appFunctions: defineTable({
+      userId: v.id("users"),
+      appKey: v.string(),
+      name: v.string(),
+      kind: v.string(),
+      code: v.string(),
+      updatedAt: v.number(),
+    })
+      .index("by_app", ["userId", "appKey"])
+      .index("by_name", ["userId", "appKey", "name"]),
+
+    // Cached build plans, keyed by a normalized request hash, so similar
+    // requests reuse a plan instead of regenerating it.
+    planCache: defineTable({
+      key: v.string(),
+      plan: v.string(),
+      createdAt: v.number(),
+    })
+      .index("by_key", ["key"])
+      .index("by_createdAt", ["createdAt"]),
+
+    // Runtime errors reported by shipped apps back to the builder.
+    runtimeErrors: defineTable({
+      userId: v.optional(v.id("users")),
+      artifactId: v.optional(v.id("artifacts")),
+      projectId: v.optional(v.id("projects")),
+      shareId: v.optional(v.string()),
+      appKey: v.optional(v.string()),
+      message: v.string(),
+      stack: v.optional(v.string()),
+      url: v.optional(v.string()),
+      reportedAt: v.number(),
+    })
+      .index("by_artifact", ["artifactId"])
+      .index("by_project", ["projectId"])
+      .index("by_app", ["appKey"]),
+
+    // Uploaded assets (images etc.) for a user or project. Stored as base64
+    // data URLs so generated apps can embed them offline.
+    assets: defineTable({
+      userId: v.id("users"),
+      projectId: v.optional(v.id("projects")),
+      appKey: v.optional(v.string()),
+      name: v.string(),
+      contentType: v.string(),
+      size: v.number(),
+      // base64 data URL (data:<mime>;base64,...) so it can be embedded offline.
+      dataUrl: v.string(),
+      createdAt: v.number(),
+    })
+      .index("by_user", ["userId"])
+      .index("by_project", ["projectId"]),
+
     // Client / project memory: durable facts about this user and their business
     // (brand, tone, domain, preferences) that every future build and answer
     // uses, so Forje stops asking the same questions twice.
@@ -153,6 +230,15 @@ const schema = defineSchema(
       source: v.optional(v.string()),
       updatedAt: v.number(),
     }).index("by_user", ["userId"]),
+
+    // Files saved by the acting agent (separate from memories so file data
+    // does not leak into memory searches or the memory brief).
+    files: defineTable({
+      userId: v.id("users"),
+      path: v.string(),
+      content: v.string(),
+      updatedAt: v.number(),
+    }).index("by_user", ["userId"]).index("by_user_path", ["userId", "path"]),
   },
   {
     schemaValidation: false,
