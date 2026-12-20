@@ -2,31 +2,37 @@ import { Email } from "@convex-dev/auth/providers/Email";
 import axios from "axios";
 import { RandomReader, generateRandomString } from "@oslojs/crypto/random";
 
-export const emailOtp = Email({
-  id: "email-otp",
-  maxAge: 60 * 15, // 15 minutes
-  // This function can be asynchronous
-  async generateVerificationToken() {
-    const random: RandomReader = {
-      read(bytes: Uint8Array) {
-        crypto.getRandomValues(bytes);
-      },
-    };
-    const alphabet = "0123456789";
-    return generateRandomString(random, alphabet, 6);
-  },
-  async sendVerificationRequest({ identifier: email, token }) {
-    try {
-      await axios.post(
-        freebuffEmailOtpUrl(),
-        { to: email, otp: token },
-        { headers: freebuffEmailOtpHeaders() },
-      );
-    } catch (error) {
-      throw freebuffEmailOtpError(error);
-    }
-  },
-});
+function createOtpEmail(id: string) {
+  return Email({
+    id,
+    maxAge: 60 * 15, // 15 minutes
+    // This function can be asynchronous
+    async generateVerificationToken() {
+      const random: RandomReader = {
+        read(bytes: Uint8Array) {
+          crypto.getRandomValues(bytes);
+        },
+      };
+      const alphabet = "0123456789";
+      return generateRandomString(random, alphabet, 6);
+    },
+    async sendVerificationRequest({ identifier: email, token }) {
+      try {
+        await axios.post(
+          freebuffEmailOtpUrl(),
+          { to: email, otp: token },
+          { headers: freebuffEmailOtpHeaders() },
+        );
+      } catch (error) {
+        throw freebuffEmailOtpError(error);
+      }
+    },
+  });
+}
+
+export const emailOtp = createOtpEmail("email-otp");
+// Separate id and token namespace for password reset codes.
+export const passwordResetEmail = createOtpEmail("password-reset");
 
 // Sign-in codes are sent by the Freebuff integrations gateway, which knows
 // this project by its own key: VLY_INTEGRATION_KEY, a Convex environment
@@ -42,7 +48,7 @@ function freebuffEmailOtpHeaders(): Record<string, string> {
   const key = process.env.VLY_INTEGRATION_KEY;
   if (!key) {
     throw new Error(
-      "VLY_INTEGRATION_KEY is not set on this Convex deployment, so email sign-in cannot send codes.",
+      "Email sign-in is not available for this project yet, because it has no VLY_INTEGRATION_KEY. Use Continue as Guest.",
     );
   }
   return { Authorization: `Bearer ${key}` };
