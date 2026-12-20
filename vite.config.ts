@@ -96,6 +96,10 @@ export default defineConfig({
     // Bind to all interfaces so the browser runtime's server-ready event fires.
     host: true,
     port: 5173,
+    // Keep the default host checks, but as an array so Vite appends the
+    // preview hostname from __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS (Vite only
+    // reads that variable when allowedHosts is already an array).
+    allowedHosts: [],
     // Keep HMR on, but disable full-screen error overlay
     hmr: {
       overlay: false,
