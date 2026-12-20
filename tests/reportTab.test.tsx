@@ -6,6 +6,11 @@ import { ReportTab } from "../src/components/chat/Verification";
 import { auditAccessibility, contrastFindings } from "../src/lib/artifactAudit";
 import { formatBuildReport, type BuildFact } from "../src/lib/buildReport";
 import { smokeTestHtml } from "../src/lib/runtimeSmoke";
+import {
+  createMockContext,
+  invokeHandler,
+  type MockDoc,
+} from "./mockConvex";
 
 /**
  * End-to-end report test: a build with a real runtime error goes through the
@@ -42,76 +47,49 @@ function buildFacts(html: string): BuildFact[] {
   ];
 }
 
-function makeStore() {
+type ChatRow = MockDoc & {
+  userId?: string;
+  title?: string;
+};
+
+type ArtifactRow = MockDoc & {
+  chatId?: string;
+  title?: string;
+  html?: string;
+  report?: string;
+  contrast?: unknown[];
+  modelTier?: string;
+  userId?: string;
+};
+
+type RuntimeErrorRow = MockDoc & {
+  _id: string;
+  reportedAt: number;
+  message: string;
+};
+
+type Store = {
+  chats: ChatRow[];
+  artifacts: ArtifactRow[];
+  projects: MockDoc[];
+  runtimeErrors: RuntimeErrorRow[];
+  assets: MockDoc[];
+  planCache: MockDoc[];
+};
+
+function makeStore(): Store {
   return {
-    chats: [{ _id: "c1", userId: "u1", title: "Chat" }] as any[],
-    artifacts: [] as any[],
-    projects: [] as any[],
-    runtimeErrors: [] as any[],
-    assets: [] as any[],
-    planCache: [] as any[],
+    chats: [{ _id: "c1", userId: "u1", title: "Chat" }],
+    artifacts: [],
+    projects: [],
+    runtimeErrors: [],
+    assets: [],
+    planCache: [],
   };
 }
 
-function makeCtx(userId: string | null, store: ReturnType<typeof makeStore>) {
-  const tables = Object.keys(store) as Array<keyof typeof store>;
-  const db = {
-    get: async (id: string) => {
-      for (const t of tables) {
-        const d = store[t].find((x: any) => x._id === id);
-        if (d) return d;
-      }
-      return null;
-    },
-    insert: async (table: keyof typeof store, doc: any) => {
-      const id = `${table}_${store[table].length + 1}`;
-      store[table].push({ _id: id, ...doc });
-      return id;
-    },
-    delete: async (id: string) => {
-      for (const t of tables) {
-        const i = store[t].findIndex((x: any) => x._id === id);
-        if (i >= 0) {
-          store[t].splice(i, 1);
-          return;
-        }
-      }
-    },
-    patch: async (id: string, patch: any) => {
-      const d = await db.get(id);
-      Object.assign(d, patch);
-    },
-    query: (table: keyof typeof store) => {
-      let filtered = [...store[table]];
-      const q: any = {
-        withIndex: (_name: string, fn?: (b: any) => any) => {
-          const conds: { f: string; v: any }[] = [];
-          const b = {
-            eq: (f: string, v: any) => {
-              conds.push({ f, v });
-              return b;
-            },
-          };
-          if (fn) fn(b);
-          filtered = filtered.filter((d) => conds.every((c) => d[c.f] === c.v));
-          return q;
-        },
-        order: (dir: string) => {
-          if (dir === "desc") filtered.reverse();
-          return q;
-        },
-        first: async () => filtered[0] ?? null,
-        take: async (n: number) => filtered.slice(0, n),
-      };
-      return q;
-    },
-  };
-  return {
-    db,
-    auth: {
-      getUserIdentity: async () => (userId ? { subject: userId } : null),
-    },
-  } as any;
+function makeCtx(userId: string | null, store: Store) {
+  return createMockContext(store, userId);
 }
 
 describe("report tab", () => {
@@ -127,7 +105,7 @@ describe("report tab", () => {
     const contrast = contrastFindings(auditAccessibility(HTML));
     expect(contrast.length).toBeGreaterThan(0);
 
-    const artifactId = await (artifactsMod.create as any)._handler(ctx, {
+    const artifactId = await invokeHandler<string>(artifactsMod.create, ctx, {
       chatId: "c1",
       title: "Buggy list",
       html: HTML,
@@ -137,12 +115,13 @@ describe("report tab", () => {
     });
 
     // The shipped page reports the error it threw back to the builder.
-    await (errorsMod.report as any)._handler(ctx, {
+    await invokeHandler(errorsMod.report, ctx, {
       artifactId,
       message: "Uncaught Error: boom on load",
       stack: "at list.js:1",
     });
-    const runtimeErrors = await (errorsMod.listByArtifact as any)._handler(
+    const runtimeErrors = await invokeHandler<RuntimeErrorRow[]>(
+      errorsMod.listByArtifact,
       ctx,
       { artifactId },
     );

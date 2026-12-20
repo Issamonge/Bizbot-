@@ -534,7 +534,7 @@ async function planArtifact(
   learnedGuidance: string | null,
   project = false,
   budget?: ModelBudget,
-  ctx?: any,
+  ctx?: GenericActionCtx<DataModel>,
 ): Promise<string | null> {
   // Reuse a cached plan for identical (or near-identical) fresh requests.
   // Revisions are never cached: their plan depends on the existing artifact.
@@ -1014,7 +1014,6 @@ async function repairArtifact(
   revising: boolean,
   _learnedGuidance: string | null,
   agentApp = false,
-  _memoryBrief: string | null = null,
   testSource: string | null = null,
   budget?: ModelBudget,
   failingTests: string[] = [],
@@ -1250,7 +1249,7 @@ async function generateTool(
   learnedGuidance: string | null = null,
   onStage?: (stage: BuildStage) => void,
   memoryBrief: string | null = null,
-  ctx?: any,
+  ctx?: GenericActionCtx<DataModel>,
   deadlineMs?: number,
 ): Promise<{
   title: string;
@@ -1651,7 +1650,6 @@ async function generateTool(
             revising,
             learnedGuidance,
             agentApp,
-            memoryBrief,
             tests,
             budget,
             failing.map((c) => c.name),
@@ -1679,7 +1677,6 @@ async function generateTool(
             revising,
             learnedGuidance,
             agentApp,
-            memoryBrief,
             tests,
             budget,
             failing.map((c) => c.name),
@@ -2036,7 +2033,7 @@ async function generateProject(
   learnedGuidance: string | null = null,
   memoryBrief: string | null = null,
   onStage?: (stage: BuildStage) => void,
-  ctx?: any,
+  ctx?: GenericActionCtx<DataModel>,
   deadlineMs?: number,
 ): Promise<{
   title: string;
@@ -2622,12 +2619,12 @@ export const reply = action({
     // Custom skills this user has already taught Forje.
     const customSkills = await ctx.runQuery(api.customSkills.list, {});
     const customSkill =
-      customSkills.find((s: any) => s._id === chat.skill) ?? null;
+      customSkills.find((s) => s._id === chat.skill) ?? null;
 
     const contextMessages = history
       .slice(-MAX_CONTEXT_MESSAGES)
-      .filter((m: any) => !m.error)
-      .map((m: any) => ({
+      .filter((m) => !m.error)
+      .map((m) => ({
         role: m.role === "user" ? ("user" as const) : ("assistant" as const),
         content: m.content,
       }));
@@ -2882,7 +2879,7 @@ export const reply = action({
       const decision = await routeRequest(
         latestUserMsg.content,
         SKILLS.map((s) => s.id),
-        customSkills.map((s: any) => s.name),
+        customSkills.map((s) => s.name),
         lastArtifact !== null,
       );
 
@@ -3576,7 +3573,7 @@ async function complete(
 const MAX_DELEGATION_DEPTH = 2;
 
 async function executeActTool(
-  ctx: any,
+  ctx: GenericActionCtx<DataModel>,
   tool: string,
   input: string,
   deadline: number,
@@ -3683,7 +3680,7 @@ async function executeActTool(
 }
 
 async function runActingLoop(
-  ctx: any,
+  ctx: GenericActionCtx<DataModel>,
   userText: string,
   memoryBrief: string | null,
   buildTool?: (spec: string) => Promise<{ kind: string; title: string } | null>,

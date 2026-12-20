@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { convexTest } from "convex-test";
 import schema from "../src/convex/schema";
 import { api } from "../src/convex/_generated/api";
 
-const modules: Record<string, () => Promise<any>> = {};
+const modules: Record<string, () => Promise<unknown>> = {};
 const glob = new Bun.Glob("**/*.ts");
 for (const rel of glob.scanSync({ cwd: "src/convex", onlyFiles: true })) {
   modules[`../src/convex/${rel}`] = () => import(`../src/convex/${rel}`);
@@ -11,8 +12,7 @@ for (const rel of glob.scanSync({ cwd: "src/convex", onlyFiles: true })) {
 
 // Load API key from .env.local if present.
 try {
-  const fs = require("fs");
-  const envContent = fs.readFileSync(".env.local", "utf8");
+  const envContent = readFileSync(".env.local", "utf8");
   const match = envContent.match(/FREEAI_API_KEY='([^']+)'/);
   if (match) process.env.FREEAI_API_KEY = match[1];
 } catch {

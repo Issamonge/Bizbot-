@@ -1,6 +1,7 @@
 import { httpRouter, httpActionGeneric } from "convex/server";
 import { auth } from "./auth";
 import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import { fileForRequest, contentKind, distAssets } from "./distFiles";
 import { bundleProject } from "../lib/projectFiles";
 import { withErrorReporter } from "../lib/errorReporter";
@@ -147,8 +148,14 @@ http.route({
       }
       const b = body as Record<string, unknown>;
       await ctx.runMutation(api.errors.report, {
-        artifactId: typeof b.artifactId === "string" ? (b.artifactId as any) : undefined,
-        projectId: typeof b.projectId === "string" ? (b.projectId as any) : undefined,
+        artifactId:
+          typeof b.artifactId === "string"
+            ? (b.artifactId as Id<"artifacts">)
+            : undefined,
+        projectId:
+          typeof b.projectId === "string"
+            ? (b.projectId as Id<"projects">)
+            : undefined,
         shareId: typeof b.shareId === "string" ? b.shareId : undefined,
         appKey: typeof b.appKey === "string" ? b.appKey : undefined,
         message: typeof b.message === "string" ? b.message : "Unknown error",

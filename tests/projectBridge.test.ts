@@ -4,8 +4,9 @@ import type { BridgeRequest } from "../src/lib/dataBridge";
 
 describe("forwardBridgeCall", () => {
   test("forwards name and args to runFunction and returns its result", async () => {
-    const calls: any[] = [];
-    const runFunction = async (args: any) => {
+    type RunArgs = { appKey: string; name: string; args: unknown };
+    const calls: RunArgs[] = [];
+    const runFunction = async (args: RunArgs) => {
       calls.push(args);
       return { value: 7 };
     };

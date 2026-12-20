@@ -1,8 +1,6 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import { runStoredFunction } from "../lib/storedFunction";
 
 /** Names a function may use — same rules as a JS identifier. */
 const NAME_RE = /^[A-Za-z_$][A-Za-z0-9_$]{0,47}$/;

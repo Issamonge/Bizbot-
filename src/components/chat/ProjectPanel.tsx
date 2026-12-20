@@ -92,7 +92,6 @@ export function ProjectPanel({
       api.errors.listByProject,
       project ? { projectId: project._id } : "skip",
     ) ?? [];
-  const unpublish = useMutation(api.projects.unpublish);
   const putRecord = useMutation(api.appdata.put);
   const removeRecord = useMutation(api.appdata.remove);
   const clearCollection = useMutation(api.appdata.clear);

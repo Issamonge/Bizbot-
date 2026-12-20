@@ -7,6 +7,12 @@ import {
   smokeTestHtml,
 } from "../src/lib/runtimeSmoke";
 
+interface MockElement {
+  dispatchEvent: (event: Event) => boolean;
+  click: () => void;
+  validity: { stepMismatch: boolean; valid: boolean };
+}
+
 function doc(head: string, body: string, script = ""): string {
   return [
     "<!DOCTYPE html>",
@@ -317,13 +323,13 @@ describe("createSandbox", () => {
     const { sandbox } = createSandbox(html);
     expect(sandbox).not.toBeNull();
     const docEl = sandbox!.scope.document as {
-      getElementById: (id: string) => any;
+      getElementById: (id: string) => MockElement;
     };
     const form = docEl.getElementById("f");
-    const event = new (sandbox!.scope.Event as new (t: string, i: unknown) => any)(
-      "submit",
-      { bubbles: true, cancelable: true },
-    );
+    const event = new (sandbox!.scope.Event as new (
+      t: string,
+      i: unknown,
+    ) => Event)("submit", { bubbles: true, cancelable: true });
     form.dispatchEvent(event);
     expect((sandbox!.scope as Record<string, unknown>).__saved).toBe("Ann");
     expect(event.defaultPrevented).toBe(true);
@@ -340,7 +346,7 @@ describe("createSandbox", () => {
     const { sandbox } = createSandbox(html);
     expect(sandbox).not.toBeNull();
     const docEl = sandbox!.scope.document as {
-      getElementById: (id: string) => any;
+      getElementById: (id: string) => MockElement;
     };
     const amount = docEl.getElementById("amt");
     expect(amount.validity.stepMismatch).toBe(false);
@@ -428,7 +434,7 @@ describe("createSandbox", () => {
     );
     const { sandbox } = createSandbox(html);
     const d = sandbox!.scope.document as {
-      getElementById: (id: string) => any;
+      getElementById: (id: string) => MockElement;
     };
     const EventCtor = sandbox!.scope.Event as new (
       t: string,

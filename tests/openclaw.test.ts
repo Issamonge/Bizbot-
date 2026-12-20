@@ -3,7 +3,6 @@ import {
   isOpenClawStyleRequest,
   parseActDecision,
   openClawStrengthRating,
-  OPENCLAW_TOOLS,
   capBuildBudgetMs,
   canDelegate,
   formatPlan,
@@ -93,8 +92,8 @@ describe("parseActDecision extra cases", () => {
     expect(parseActDecision('{"final":""}')).toBeNull();
   });
   test("rejects null/undefined", () => {
-    expect(parseActDecision(null as any)).toBeNull();
-    expect(parseActDecision(undefined as any)).toBeNull();
+    expect(parseActDecision(null as unknown as string)).toBeNull();
+    expect(parseActDecision(undefined as unknown as string)).toBeNull();
   });
 });
 
@@ -157,8 +156,12 @@ describe("formatPlan", () => {
     expect(formatPlan("  a  \n  b  ")).toBe("plan:\n1. a\n2. b");
   });
   test("handles null/undefined gracefully", () => {
-    expect(formatPlan(null as any)).toBe("plan:\n1. (no steps provided)");
-    expect(formatPlan(undefined as any)).toBe("plan:\n1. (no steps provided)");
+    expect(formatPlan(null as unknown as string)).toBe(
+      "plan:\n1. (no steps provided)",
+    );
+    expect(formatPlan(undefined as unknown as string)).toBe(
+      "plan:\n1. (no steps provided)",
+    );
   });
 });
 
@@ -192,7 +195,7 @@ describe("scheduleRoutine", () => {
     expect(r.content).toContain("do the thing");
   });
   test("handles null/undefined gracefully", () => {
-    const r = scheduleRoutine(null as any);
+    const r = scheduleRoutine(null as unknown as string);
     expect(r.name).toBe("routine");
     expect(r.path).toBe("schedules/routine.md");
   });

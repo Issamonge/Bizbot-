@@ -3,6 +3,7 @@ import { getFunctionName } from "convex/server";
 import { http } from "../src/convex/http";
 import * as artifactsMod from "../src/convex/artifacts";
 import * as projectsMod from "../src/convex/projects";
+import { createMockContext, invokeHandler } from "./mockConvex";
 
 const ARTIFACT_SHARE = "abcdefghij";
 const PROJECT_SHARE = "klmnopqrst";
@@ -50,51 +51,29 @@ function makeStore() {
   };
 }
 
-function makeDb(store: ReturnType<typeof makeStore>) {
-  return {
-    query: (table: "artifacts" | "projects") => {
-      const conditions: Array<[string, unknown]> = [];
-      const q: any = {
-        withIndex: (_name: string, fn?: (b: any) => void) => {
-          const builder = {
-            eq: (field: string, value: unknown) => {
-              conditions.push([field, value]);
-              return builder;
-            },
-          };
-          fn?.(builder);
-          return q;
-        },
-        unique: async () =>
-          store[table].find((doc) =>
-            conditions.every(([field, value]) => (doc as any)[field] === value),
-          ) ?? null,
-      };
-      return q;
-    },
-  };
-}
-
 function makeCtx(store: ReturnType<typeof makeStore>) {
-  const dataCtx = { db: makeDb(store) } as any;
+  const dataCtx = createMockContext(store, null);
   return {
-    runQuery: async (ref: any, args: { shareId: string }) => {
-      const name = getFunctionName(ref);
+    runQuery: async (ref: unknown, args: { shareId: string }) => {
+      const name = getFunctionName(
+        ref as Parameters<typeof getFunctionName>[0],
+      );
       if (name === "artifacts:getShared") {
-        return await (artifactsMod.getShared as any)._handler(dataCtx, args);
+        return await invokeHandler(artifactsMod.getShared, dataCtx, args);
       }
       if (name === "projects:getShared") {
-        return await (projectsMod.getShared as any)._handler(dataCtx, args);
+        return await invokeHandler(projectsMod.getShared, dataCtx, args);
       }
       throw new Error(`Unexpected query in share route test: ${name}`);
     },
-  } as any;
+  };
 }
 
 async function get(path: string, store = makeStore()) {
   const match = http.lookup(path, "GET");
   if (!match) throw new Error(`No route for ${path}`);
-  return await (match[0] as any)._handler(
+  return await invokeHandler<Response>(
+    match[0],
     makeCtx(store),
     new Request(`https://forje.test${path}`),
   );

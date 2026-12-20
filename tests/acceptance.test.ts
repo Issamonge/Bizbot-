@@ -11,7 +11,7 @@ const CHUNK = 32_000;
 
 /** A file of `length` chars where every 1000th char encodes its position. */
 function largeFile(length: number): string {
-  const chars = Array.from({ length }, (_, i) => "x");
+  const chars = new Array<string>(length).fill("x");
   for (let i = 0; i < length; i += 1000) {
     const tag = String(i).padStart(6, "0");
     for (let j = 0; j < tag.length && i + j < length; j++) {

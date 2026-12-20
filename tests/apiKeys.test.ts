@@ -7,7 +7,7 @@ import componentSchema from "../node_modules/convex-api-keys/dist/component/sche
 
 type TestConvex = TestConvexForDataModel<DataModel>;
 
-const modules: Record<string, () => Promise<any>> = {};
+const modules: Record<string, () => Promise<unknown>> = {};
 const appGlob = new Bun.Glob("**/*.ts");
 for (const rel of appGlob.scanSync({ cwd: "src/convex", onlyFiles: true })) {
   modules[`../src/convex/${rel}`] = () => import(`../src/convex/${rel}`);
@@ -16,7 +16,7 @@ for (const rel of appGlob.scanSync({ cwd: "src/convex", onlyFiles: true })) {
 // The component client talks to modules inside the component package. Map the
 // needed files so convex-test can load them without Vite's import.meta.glob.
 // The `_generated` entry lets convex-test find the module root.
-const componentModules: Record<string, () => Promise<any>> = {
+const componentModules: Record<string, () => Promise<unknown>> = {
   "node_modules/convex-api-keys/dist/component/_generated/api.js": () =>
     import(
       "../node_modules/convex-api-keys/dist/component/_generated/api.js"
