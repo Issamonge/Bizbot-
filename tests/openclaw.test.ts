@@ -11,6 +11,9 @@ import {
   canDelegate,
   formatPlan,
   scheduleRoutine,
+  parseActBatch,
+  parseIntervalMs,
+  formatIntervalMs,
 } from "../src/lib/openclaw";
 import { isBuildRequest } from "../src/lib/skills";
 
@@ -274,5 +277,65 @@ describe("scheduleRoutine", () => {
     const r = scheduleRoutine(null as unknown as string);
     expect(r.name).toBe("routine");
     expect(r.path).toBe("schedules/routine.md");
+  });
+});
+
+describe("parseActBatch", () => {
+  test("wraps a single tool call in a one-item batch", () => {
+    expect(parseActBatch('{"tool":"web_search","input":"forje"}')).toEqual({
+      calls: [{ tool: "web_search", input: "forje" }],
+    });
+  });
+  test("parses several parallel tool calls", () => {
+    const raw =
+      '{"tools":[{"tool":"web_search","input":"forje"},{"tool":"delegate","input":"research pricing"},{"tool":"code_search","input":"todo"}]}';
+    expect(parseActBatch(raw)).toEqual({
+      calls: [
+        { tool: "web_search", input: "forje" },
+        { tool: "delegate", input: "research pricing" },
+        { tool: "code_search", input: "todo" },
+      ],
+    });
+  });
+  test("caps a parallel batch at four calls", () => {
+    const tools = Array.from({ length: 6 }, (_, i) => ({
+      tool: "web_search",
+      input: `q${i}`,
+    }));
+    const parsed = parseActBatch(JSON.stringify({ tools }));
+    expect(parsed && "calls" in parsed ? parsed.calls.length : 0).toBe(4);
+  });
+  test("skips unknown tools and rejects an empty batch", () => {
+    expect(parseActBatch('{"tools":[{"tool":"exec","input":"rm"}]}')).toBeNull();
+    expect(parseActBatch('{"tools":[]}')).toBeNull();
+  });
+  test("parses a final answer", () => {
+    expect(parseActBatch('{"final":"done"}')).toEqual({ final: "done" });
+  });
+  test("handles garbage", () => {
+    expect(parseActBatch("not json")).toBeNull();
+    expect(parseActBatch("")).toBeNull();
+  });
+});
+
+describe("parseIntervalMs", () => {
+  test("reads numeric intervals and units", () => {
+    expect(parseIntervalMs("every 15 minutes: check stock")).toBe(15 * 60_000);
+    expect(parseIntervalMs("every 2 hours")).toBe(2 * 3_600_000);
+    expect(parseIntervalMs("every 7 days")).toBe(7 * 86_400_000);
+  });
+  test("reads word intervals", () => {
+    expect(parseIntervalMs("hourly report")).toBe(3_600_000);
+    expect(parseIntervalMs("daily summary")).toBe(86_400_000);
+    expect(parseIntervalMs("weekly digest")).toBe(604_800_000);
+  });
+  test("defaults to daily and never goes below one minute", () => {
+    expect(parseIntervalMs("check the news")).toBe(86_400_000);
+    expect(parseIntervalMs("every 0 minutes")).toBe(60_000);
+  });
+  test("formats intervals for the user", () => {
+    expect(formatIntervalMs(86_400_000)).toBe("daily");
+    expect(formatIntervalMs(3_600_000)).toBe("hourly");
+    expect(formatIntervalMs(15 * 60_000)).toBe("every 15 minutes");
   });
 });

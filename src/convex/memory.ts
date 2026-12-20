@@ -1,6 +1,11 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
-import { mutation, query } from "./_generated/server";
+import {
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+} from "./_generated/server";
 
 /**
  * What Forje remembers about this user — their name, business, brand, clients
@@ -25,6 +30,54 @@ export const list = query({
     return rows
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, MAX_FACTS);
+  },
+});
+
+/** Memory list for a scheduled job, which has a user id but no auth identity. */
+export const listForUser = internalQuery({
+  args: { userId: v.id("users") },
+  handler: async (ctx, { userId }) => {
+    const rows = await ctx.db
+      .query("memories")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .collect();
+    return rows
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .slice(0, MAX_FACTS);
+  },
+});
+
+/** Save a memory for a scheduled job with an explicit user id. */
+export const rememberForUser = internalMutation({
+  args: {
+    userId: v.id("users"),
+    kind: v.string(),
+    content: v.string(),
+    source: v.optional(v.string()),
+  },
+  handler: async (ctx, { userId, kind, content, source }) => {
+    const clean = content.replace(/\s+/g, " ").trim().slice(0, 160);
+    if (clean.length < 3) return null;
+    const safeKind = (KINDS as readonly string[]).includes(kind)
+      ? kind
+      : "preference";
+    const needle = clean.toLowerCase();
+    const existing = await ctx.db
+      .query("memories")
+      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .collect();
+    if (existing.some((m) => m.content.toLowerCase() === needle)) return null;
+    if (existing.length >= MAX_FACTS) {
+      const oldest = existing.reduce((a, b) => (a.updatedAt < b.updatedAt ? a : b));
+      await ctx.db.delete(oldest._id);
+    }
+    return await ctx.db.insert("memories", {
+      userId,
+      kind: safeKind,
+      content: clean,
+      source: source?.slice(0, 120),
+      updatedAt: Date.now(),
+    });
   },
 });
 

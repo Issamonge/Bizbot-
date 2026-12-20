@@ -1,6 +1,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
+import { traceStepValidator } from "./schema";
 
 /** List the signed-in user's chats, newest first. */
 export const list = query({
@@ -162,10 +163,11 @@ export const appendAssistantMessage = mutation({
     error: v.optional(v.boolean()),
     artifactId: v.optional(v.id("artifacts")),
     projectId: v.optional(v.id("projects")),
+    trace: v.optional(v.array(traceStepValidator)),
   },
   handler: async (
     ctx,
-    { chatId, content, skill, error, artifactId, projectId },
+    { chatId, content, skill, error, artifactId, projectId, trace },
   ) => {
     const userId = await getAuthUserId(ctx);
     if (userId === null) throw new Error("Not signed in");
@@ -182,6 +184,7 @@ export const appendAssistantMessage = mutation({
       error,
       artifactId,
       projectId,
+      trace,
     });
   },
 });

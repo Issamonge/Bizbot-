@@ -27,6 +27,59 @@ export const OPENCLAW_TOOLS = [
 
 export type OpenClawToolId = (typeof OPENCLAW_TOOLS)[number]["id"];
 
+/** One parsed tool call from a model decision. */
+export interface ActToolCall {
+  tool: OpenClawToolId;
+  input: string;
+}
+
+/** Most tool calls the agent may run in one parallel step. */
+export const MAX_PARALLEL_CALLS = 4;
+
+/** Parse a decision that may hold one tool call, several parallel calls, or a final answer. */
+export function parseActBatch(
+  raw: string,
+): { calls: ActToolCall[] } | { final: string } | null {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  const match = raw.match(/\{[\s\S]*\}/);
+  if (!match) return null;
+  try {
+    const parsed = JSON.parse(match[0]) as {
+      tools?: unknown;
+      tool?: string;
+      input?: unknown;
+      final?: string;
+    };
+    if (typeof parsed.final === "string" && parsed.final.trim()) {
+      return { final: parsed.final.trim() };
+    }
+    if (Array.isArray(parsed.tools)) {
+      const calls: ActToolCall[] = [];
+      for (const item of parsed.tools) {
+        if (!item || typeof item !== "object") continue;
+        const rec = item as { tool?: unknown; input?: unknown };
+        if (typeof rec.tool !== "string") continue;
+        const tool = OPENCLAW_TOOLS.find((t) => t.id === rec.tool);
+        if (!tool) continue;
+        calls.push({ tool: tool.id, input: String(rec.input ?? "").trim() });
+        if (calls.length >= MAX_PARALLEL_CALLS) break;
+      }
+      return calls.length ? { calls } : null;
+    }
+    if (typeof parsed.tool === "string") {
+      const tool = OPENCLAW_TOOLS.find((t) => t.id === parsed.tool);
+      if (tool) {
+        return {
+          calls: [{ tool: tool.id, input: String(parsed.input ?? "").trim() }],
+        };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /** True when the request asks Forje to act/automate like an OpenClaw agent. */
 export function isOpenClawStyleRequest(text: string): boolean {
   const t = (text ?? "").toLowerCase().trim();
@@ -165,6 +218,54 @@ export function formatPlan(input: string): string {
       ? steps.map((s, i) => `${i + 1}. ${s}`).join("\n")
       : `1. ${text}`;
   return `plan:\n${numbered}`;
+}
+
+/** Shortest allowed gap between two runs of a scheduled routine. */
+export const MIN_SCHEDULE_INTERVAL_MS = 60_000;
+/** Default gap when the routine names no timing: once a day. */
+export const DEFAULT_SCHEDULE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Read a repeat interval from routine text. Understands "every 15 minutes",
+ * "hourly", "daily" and "weekly". Defaults to daily; never goes below 1 minute.
+ */
+export function parseIntervalMs(input: string): number {
+  const t = (input ?? "").toLowerCase();
+  const num = t.match(
+    /(?:every\s+)?(\d+)\s*(minutes?|mins?|hours?|hrs?|days?|weeks?)\b/,
+  );
+  if (num) {
+    const count = Number(num[1]);
+    const unit = num[2] ?? "";
+    const factor = unit.startsWith("min")
+      ? 60_000
+      : unit.startsWith("h")
+        ? 3_600_000
+        : unit.startsWith("d")
+          ? 86_400_000
+          : 604_800_000;
+    if (Number.isFinite(count) && count >= 0) {
+      return Math.max(MIN_SCHEDULE_INTERVAL_MS, count * factor);
+    }
+  }
+  if (/\b(?:hourly|every hour|each hour)\b/.test(t)) return 3_600_000;
+  if (/\b(?:weekly|every week|each week)\b/.test(t)) return 604_800_000;
+  if (/\b(?:daily|every day|each day)\b/.test(t)) return 86_400_000;
+  return DEFAULT_SCHEDULE_INTERVAL_MS;
+}
+
+/** Human label for a repeat interval. */
+export function formatIntervalMs(ms: number): string {
+  if (ms >= 86_400_000 && ms % 86_400_000 === 0) {
+    const days = ms / 86_400_000;
+    return days === 1 ? "daily" : `every ${days} days`;
+  }
+  if (ms >= 3_600_000 && ms % 3_600_000 === 0) {
+    const hours = ms / 3_600_000;
+    return hours === 1 ? "hourly" : `every ${hours} hours`;
+  }
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  return minutes === 1 ? "every minute" : `every ${minutes} minutes`;
 }
 
 /** Build a scheduled-routine record (schedule tool). */

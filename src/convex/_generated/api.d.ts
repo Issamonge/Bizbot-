@@ -25,10 +25,12 @@ import type * as embeddedB64 from "../embeddedB64.js";
 import type * as errors from "../errors.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
+import type * as jobs from "../jobs.js";
 import type * as memory from "../memory.js";
 import type * as planCache from "../planCache.js";
 import type * as projects from "../projects.js";
 import type * as research from "../research.js";
+import type * as schedules from "../schedules.js";
 import type * as users from "../users.js";
 
 import type {
@@ -55,10 +57,12 @@ declare const fullApi: ApiFromModules<{
   errors: typeof errors;
   files: typeof files;
   http: typeof http;
+  jobs: typeof jobs;
   memory: typeof memory;
   planCache: typeof planCache;
   projects: typeof projects;
   research: typeof research;
+  schedules: typeof schedules;
   users: typeof users;
 }>;
 

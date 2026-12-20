@@ -2,19 +2,21 @@
 
 import { v } from "convex/values";
 import type { GenericActionCtx } from "convex/server";
-import { action } from "./_generated/server";
-import { api } from "./_generated/api";
+import { action, internalAction } from "./_generated/server";
+import { api, internal } from "./_generated/api";
 import type { DataModel, Id } from "./_generated/dataModel";
 import { vly } from "../lib/vly-integrations";
 import { cleanAssistantText } from "../lib/assistantText";
 import {
   applyFileEdit,
-  parseActDecision,
+  parseActBatch,
   parseFileEditInput,
   isOpenClawStyleRequest,
   capBuildBudgetMs,
   canDelegate,
   formatPlan,
+  formatIntervalMs,
+  parseIntervalMs,
   scheduleRoutine,
   searchFileContents,
 } from "../lib/openclaw";
@@ -2665,8 +2667,12 @@ export const reply = action({
       title: string;
       version: number;
     } | null = null;
-         let toolBuildFailed = false;
-     let actResult: { text: string; failed: boolean } | null = null;
+    let toolBuildFailed = false;
+    let actResult: {
+      text: string;
+      failed: boolean;
+      trace: TraceStepRec[];
+    } | null = null;
     /** What the agent planned, built, ran and tested — shown after the build. */
     let buildFacts: BuildFact[] = [];
 
@@ -2950,11 +2956,11 @@ export const reply = action({
         sources = results;
       } else if (decision.mode === "act") {
         const actDeadline = Date.now() + 180_000;
-        actResult = await runActingLoop(
+        const actRun = await runActingLoop({
           ctx,
-          latestUserMsg.content,
+          userText: latestUserMsg.content,
           memoryBrief,
-          async (spec: string) => {
+          buildTool: async (spec: string) => {
             const built = await buildAnything(
               spec,
               null,
@@ -2973,8 +2979,14 @@ export const reply = action({
             toolBuildFailed = true;
             return null;
           },
-          actDeadline,
-        );
+          deadlineMs: actDeadline,
+          chatId,
+        });
+        actResult = {
+          text: actRun.text,
+          failed: actRun.failed,
+          trace: actRun.trace,
+        };
       }
 
       if (!customSpec) {
@@ -3107,6 +3119,7 @@ export const reply = action({
       sources,
       builtTool ? builtTool.id : undefined,
       builtProject ? builtProject.id : undefined,
+      actResult?.trace.length ? actResult.trace : undefined,
     );
     await clearStage();
 
@@ -3582,6 +3595,74 @@ async function complete(
 
 const MAX_DELEGATION_DEPTH = 2;
 
+/** One tool call inside a trace step. */
+interface TraceCallRec {
+  tool: string;
+  input: string;
+  output: string;
+  ok: boolean;
+  durationMs: number;
+}
+
+/** One step of an acting run, shown as a timeline under the reply. */
+interface TraceStepRec {
+  step: number;
+  kind: "tool" | "parallel" | "final" | "error";
+  label: string;
+  detail?: string;
+  status: "ok" | "error";
+  startedAt: number;
+  durationMs: number;
+  calls?: TraceCallRec[];
+}
+
+function toolOutputOk(output: string): boolean {
+  return !/^(?:tool error:|file not found:|no matches for:|not enough time|delegation depth limit|file_edit:|build failed|schedule needs)/i.test(
+    output.trim(),
+  );
+}
+
+/** Prompt for one acting step. Tools in a `tools` list run in parallel. */
+function buildActingPrompt(
+  userText: string,
+  memoryBrief: string | null,
+  observations: string[],
+): string {
+  return `You are Forje's acting agent (OpenClaw-style, lightweight). You may call ONE tool, SEVERAL independent tools in one step, or finish.
+
+Available tools:
+- web_search: input = search query. Returns snippets.
+- web_fetch: input = URL. Returns page text.
+- memory_search: input = topic. Returns remembered facts.
+- memory_save: input = "kind: content". Saves a fact.
+- file_save: input = "path: content". Saves a file in the app store.
+- file_read: input = path. Reads a saved file.
+- file_list: input = (ignore). Lists saved file paths and sizes.
+- code_search: input = text. Searches saved file contents and returns path:line matches.
+- file_edit: input = "path: old text => new text". Replaces exact text in a saved file.
+- delegate: input = sub-task. Runs a sub-agent for the sub-task and returns its summary.
+- plan: input = task. Returns a numbered step plan. Use before complex actions.
+- schedule: input = "name: description [every N minutes|hourly|daily|weekly]". Creates a real recurring routine in this chat that runs in the background.
+- build_tool: input = spec. Builds a full app/tool with tests. USE THIS when the user asks to build or create a tool/app.
+
+PARALLEL TOOLS: when two or more calls do not depend on each other (for example two web searches, or two delegate sub-agents), put them in one "tools" list. They run at the same time, which saves time. Calls that need the earlier result must stay in separate steps.
+
+CODING WORKFLOW: For code changes, inspect first with file_list and code_search, read with file_read, edit with file_edit or save with file_save, then verify the result. Use plan before complex work, and delegate independent sub-tasks in parallel.
+
+APPROVAL: For sensitive actions (saving files, editing files, scheduling, building), state the action and its effect in one line before calling the tool so the user can see what will happen.
+- final: input = final answer to user.
+
+User request: """${userText}"""
+${memoryBrief ? `Memory: ${memoryBrief}` : ""}
+Observations so far:
+${observations.length ? observations.join("\n") : "(none)"}
+
+Reply with ONLY one JSON object:
+{"tool":"web_search","input":"..."}
+or {"tools":[{"tool":"web_search","input":"..."},{"tool":"web_search","input":"..."}]}
+or {"final":"..."}`;
+}
+
 async function executeActTool(
   ctx: GenericActionCtx<DataModel>,
   tool: string,
@@ -3589,7 +3670,72 @@ async function executeActTool(
   deadline: number,
   buildTool?: (spec: string) => Promise<{ kind: string; title: string } | null>,
   depth: number = 0,
+  chatId?: Id<"chats">,
+  userId?: Id<"users">,
 ): Promise<string> {
+  // Scheduled jobs have a user id but no signed-in identity. Use the internal
+  // helpers for them and the public, auth-scoped functions for chat replies.
+  const listFiles = async (): Promise<
+    Array<{ path: string; content: string }>
+  > =>
+    userId
+      ? ((await ctx.runQuery(internal.files.listForUser, { userId })) as Array<{
+          path: string;
+          content: string;
+        }>)
+      : ((await ctx.runQuery(api.files.list, {})) as Array<{
+          path: string;
+          content: string;
+        }>);
+  const readFile = async (
+    path: string,
+  ): Promise<{ path: string; content: string } | null> =>
+    userId
+      ? ((await ctx.runQuery(internal.files.readForUser, {
+          userId,
+          path,
+        })) as { path: string; content: string } | null)
+      : ((await ctx.runQuery(api.files.read, { path })) as {
+          path: string;
+          content: string;
+        } | null);
+  const saveFile = async (path: string, content: string): Promise<void> => {
+    if (userId) {
+      await ctx.runMutation(internal.files.saveForUser, { userId, path, content });
+    } else {
+      await ctx.runMutation(api.files.save, { path, content });
+    }
+  };
+  const listMemories = async (): Promise<Array<{ kind: string; content: string }>> =>
+    userId
+      ? ((await ctx.runQuery(internal.memory.listForUser, { userId })) as Array<{
+          kind: string;
+          content: string;
+        }>)
+      : ((await ctx.runQuery(api.memory.list, {})) as Array<{
+          kind: string;
+          content: string;
+        }>);
+  const saveMemory = async (
+    kind: string,
+    content: string,
+  ): Promise<void> => {
+    if (userId) {
+      await ctx.runMutation(internal.memory.rememberForUser, {
+        userId,
+        kind,
+        content,
+        source: "acting agent",
+      });
+    } else {
+      await ctx.runMutation(api.memory.remember, {
+        kind,
+        content,
+        source: "acting agent",
+      });
+    }
+  };
+
   try {
     switch (tool) {
       case "web_search": {
@@ -3608,44 +3754,34 @@ async function executeActTool(
         return text.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 1500);
       }
       case "memory_search": {
-        const rows = (await ctx.runQuery(api.memory.list, {})) as Array<{
-          kind: string;
-          content: string;
-        }>;
-        return rows.map((r) => `${r.kind}: ${r.content}`).join("\n").slice(0, 1500) || "(no memories)";
+        const rows = await listMemories();
+        return (
+          rows
+            .map((r) => `${r.kind}: ${r.content}`)
+            .join("\n")
+            .slice(0, 1500) || "(no memories)"
+        );
       }
       case "memory_save": {
         const idx = input.indexOf(":");
         const kind = (idx >= 0 ? input.slice(0, idx) : "preference").trim();
         const content = (idx >= 0 ? input.slice(idx + 1) : input).trim();
-        await ctx.runMutation(api.memory.remember, {
-          kind: kind || "preference",
-          content: content || input,
-          source: "acting agent",
-        });
+        await saveMemory(kind || "preference", content || input);
         return `saved: ${content || input}`;
       }
       case "file_save": {
         const idx = input.indexOf(":");
         const path = (idx >= 0 ? input.slice(0, idx) : input).trim();
         const content = (idx >= 0 ? input.slice(idx + 1) : "").trim();
-        await ctx.runMutation(api.files.save, {
-          path: path || "untitled",
-          content: content || input,
-        });
+        await saveFile(path || "untitled", content || input);
         return `file saved: ${path || "untitled"} (${(content || input).length} chars)`;
       }
       case "file_read": {
-        const row = (await ctx.runQuery(api.files.read, {
-          path: input.trim(),
-        })) as { path: string; content: string } | null;
+        const row = await readFile(input.trim());
         return row ? row.content.slice(0, 1500) : `file not found: ${input.trim()}`;
       }
       case "file_list": {
-        const rows = (await ctx.runQuery(api.files.list, {})) as Array<{
-          path: string;
-          content: string;
-        }>;
+        const rows = await listFiles();
         return (
           rows
             .map((r) => `${r.path} (${r.content.length} chars)`)
@@ -3656,10 +3792,7 @@ async function executeActTool(
       case "code_search": {
         const query = input.trim();
         if (!query) return "code_search needs text to find";
-        const rows = (await ctx.runQuery(api.files.list, {})) as Array<{
-          path: string;
-          content: string;
-        }>;
+        const rows = await listFiles();
         const hits = searchFileContents(rows, query);
         return hits.length
           ? hits
@@ -3671,16 +3804,11 @@ async function executeActTool(
       case "file_edit": {
         const edit = parseFileEditInput(input);
         if (!edit) return 'file_edit needs "path: old text => new text"';
-        const row = (await ctx.runQuery(api.files.read, {
-          path: edit.path,
-        })) as { path: string; content: string } | null;
+        const row = await readFile(edit.path);
         if (!row) return `file not found: ${edit.path}`;
         const updated = applyFileEdit(row.content, edit.find, edit.replace);
         if (!updated.ok) return updated.error;
-        await ctx.runMutation(api.files.save, {
-          path: edit.path,
-          content: updated.content,
-        });
+        await saveFile(edit.path, updated.content);
         return `file edited: ${edit.path} (${updated.replaced} replacement(s))`;
       }
       case "delegate": {
@@ -3689,27 +3817,47 @@ async function executeActTool(
         }
         // Run a nested acting loop for a sub-task and return its summary.
         const subDeadline = Math.min(deadline, Date.now() + 60_000);
-        const sub = await runActingLoop(
+        const sub = await runActingLoop({
           ctx,
-          input,
-          null,
-          undefined,
-          subDeadline,
-          depth + 1,
-        );
+          userText: input,
+          memoryBrief: null,
+          deadlineMs: subDeadline,
+          depth: depth + 1,
+          chatId,
+          userId,
+        });
         return sub.failed ? `delegate failed: ${sub.text}` : `delegate result: ${sub.text}`;
       }
       case "plan": {
         return formatPlan(input);
       }
       case "schedule": {
-        // Store a scheduled routine description in the file store (simulated cron).
-        const routine = scheduleRoutine(input);
-        await ctx.runMutation(api.files.save, {
-          path: routine.path,
-          content: routine.content,
-        });
-        return routine.summary;
+        const raw = input.trim();
+        const idx = raw.indexOf(":");
+        const name = (idx >= 0 ? raw.slice(0, idx) : raw).trim() || "routine";
+        const description =
+          (idx >= 0 ? raw.slice(idx + 1) : raw).trim() || name;
+        const intervalMs = parseIntervalMs(raw);
+        if (!chatId) {
+          // No chat to report into: keep the file-only routine record.
+          const routine = scheduleRoutine(input);
+          await saveFile(routine.path, routine.content);
+          return routine.summary;
+        }
+        const args = {
+          chatId,
+          name: name.slice(0, 60),
+          description: description.slice(0, 300),
+          prompt: description,
+          intervalMs,
+        };
+        const created = userId
+          ? await ctx.runMutation(internal.schedules.createForUser, {
+              userId,
+              ...args,
+            })
+          : await ctx.runMutation(api.schedules.create, args);
+        return `scheduled: ${created.name} (${formatIntervalMs(created.intervalMs)}), next run ${new Date(created.nextRunAt).toISOString()}`;
       }
       case "build_tool": {
         if (Date.now() > deadline - 5_000) {
@@ -3731,80 +3879,167 @@ async function executeActTool(
   }
 }
 
+interface ActingRunOptions {
+  ctx: GenericActionCtx<DataModel>;
+  userText: string;
+  memoryBrief: string | null;
+  buildTool?: (spec: string) => Promise<{ kind: string; title: string } | null>;
+  deadlineMs?: number;
+  depth?: number;
+  /** Chat that receives the run; needed by the schedule tool. */
+  chatId?: Id<"chats">;
+  /** Set for scheduled jobs, which have no signed-in identity. */
+  userId?: Id<"users">;
+  /** Resume a saved job from its first unfinished step. */
+  resume?: {
+    step: number;
+    callsUsed: number;
+    observations: string[];
+    trace: TraceStepRec[];
+    /** Stop after this many steps and return paused, so a job can resume later. */
+    sliceSteps?: number;
+  };
+}
+
+interface ActingRunResult {
+  text: string;
+  failed: boolean;
+  paused: boolean;
+  step: number;
+  callsUsed: number;
+  observations: string[];
+  trace: TraceStepRec[];
+}
+
 async function runActingLoop(
-  ctx: GenericActionCtx<DataModel>,
-  userText: string,
-  memoryBrief: string | null,
-  buildTool?: (spec: string) => Promise<{ kind: string; title: string } | null>,
-  deadlineMs?: number,
-  depth: number = 0,
-): Promise<{ text: string; failed: boolean }> {
-  const observations: string[] = [];
+  opts: ActingRunOptions,
+): Promise<ActingRunResult> {
+  const {
+    ctx,
+    userText,
+    memoryBrief,
+    buildTool,
+    depth = 0,
+    chatId,
+    userId,
+  } = opts;
+  const observations = [...(opts.resume?.observations ?? [])];
+  const trace: TraceStepRec[] = [...(opts.resume?.trace ?? [])];
   const maxSteps = 6;
   // Stay below the 220s integration-test ceiling so the loop always returns a
   // summary even when a slow free provider burns time on network calls.
   const ACTING_BUDGET_MS = 180_000;
-  const deadline = deadlineMs ?? Date.now() + ACTING_BUDGET_MS;
-  const budget = { calls: 0, max: 8, deadline };
-  for (let step = 0; step < maxSteps; step++) {
+  const deadline = opts.deadlineMs ?? Date.now() + ACTING_BUDGET_MS;
+  const budget = {
+    calls: opts.resume?.callsUsed ?? 0,
+    max: 8,
+    deadline,
+  };
+  let step = opts.resume?.step ?? 0;
+  const sliceSteps = opts.resume?.sliceSteps ?? Number.POSITIVE_INFINITY;
+  let stepsThisSlice = 0;
+
+  const result = (
+    text: string,
+    failed: boolean,
+    paused = false,
+  ): ActingRunResult => ({
+    text,
+    failed,
+    paused,
+    step,
+    callsUsed: budget.calls,
+    observations,
+    trace,
+  });
+
+  for (; step < maxSteps; ) {
     if (Date.now() > deadline - 2_000) break;
-    const prompt = `You are Forje's acting agent (OpenClaw-style, lightweight). You may call ONE tool per step or finish.
-
-Available tools:
-- web_search: input = search query. Returns snippets.
-- web_fetch: input = URL. Returns page text.
-- memory_search: input = topic. Returns remembered facts.
-- memory_save: input = "kind: content". Saves a fact.
-- file_save: input = "path: content". Saves a file in the app store.
-- file_read: input = path. Reads a saved file.
-- file_list: input = (ignore). Lists saved file paths and sizes.
-- code_search: input = text. Searches saved file contents and returns path:line matches.
-- file_edit: input = "path: old text => new text". Replaces exact text in a saved file.
-- delegate: input = sub-task. Runs a sub-agent for the sub-task and returns its summary.
-- plan: input = task. Returns a numbered step plan. Use before complex actions.
-- schedule: input = "name: description". Stores a recurring routine in the file store.
-- build_tool: input = spec. Builds a full app/tool with tests. USE THIS when the user asks to build or create a tool/app.
-
-CODING WORKFLOW: For code changes, inspect first with file_list and code_search, read with file_read, edit with file_edit or save with file_save, then verify the result. Use plan before complex work and delegate for independent sub-tasks.
-
-APPROVAL: For sensitive actions (saving files, editing files, scheduling, building), state the action and its effect in one line before calling the tool so the user can see what will happen.
-- final: input = final answer to user.
-
-User request: """${userText}"""
-${memoryBrief ? `Memory: ${memoryBrief}` : ""}
-Observations so far:
-${observations.length ? observations.join("\n") : "(none)"}
-
-Reply with ONLY a JSON object:
-{"tool":"web_search","input":"..."} or {"final":"..."}`;
-    const result = await completeModel({
+    if (stepsThisSlice >= sliceSteps) return result("", false, true);
+    const prompt = buildActingPrompt(userText, memoryBrief, observations);
+    const decisionRes = await completeModel({
       messages: [{ role: "user", content: prompt }],
       temperature: 0,
-      maxTokens: 400,
+      maxTokens: 500,
       preferred: LIGHT_MODEL,
       budget,
     });
-    if (!result.ok) return { text: `⚠️ ${result.error}`, failed: true };
-    const decision = parseActDecision(result.text);
+    if (!decisionRes.ok) return result(`⚠️ ${decisionRes.error}`, true);
+    const decision = parseActBatch(decisionRes.text);
+    const startedAt = Date.now();
     if (!decision) {
-      return { text: result.text, failed: false };
+      // The model answered in plain text instead of JSON. That text IS the
+      // final answer, so show it as a finished step, not as an error.
+      trace.push({
+        step: step + 1,
+        kind: "final",
+        label: "Final answer (plain text)",
+        detail: decisionRes.text.slice(0, 160),
+        status: "ok",
+        startedAt,
+        durationMs: 0,
+      });
+      return result(decisionRes.text, false);
     }
     if ("final" in decision) {
-      return { text: decision.final, failed: false };
+      trace.push({
+        step: step + 1,
+        kind: "final",
+        label: "Final answer",
+        status: "ok",
+        startedAt,
+        durationMs: 0,
+      });
+      return result(decision.final, false);
     }
-    const obs = await executeActTool(
-      ctx,
-      decision.tool,
-      decision.input,
-      deadline,
-      buildTool,
-      depth,
+
+    // Every call in the batch starts together: independent searches and
+    // sub-agents run in parallel instead of one after another.
+    const calls = decision.calls;
+    const outcomes: TraceCallRec[] = await Promise.all(
+      calls.map(async (call) => {
+        const t0 = Date.now();
+        const output = await executeActTool(
+          ctx,
+          call.tool,
+          call.input,
+          deadline,
+          buildTool,
+          depth,
+          chatId,
+          userId,
+        );
+        return {
+          tool: call.tool,
+          input: call.input,
+          output,
+          ok: toolOutputOk(output),
+          durationMs: Date.now() - t0,
+        };
+      }),
     );
-    observations.push(
-      `Step ${step + 1} ${decision.tool}(${decision.input}) -> ${obs}`,
-    );
+    const durationMs = Date.now() - startedAt;
+    for (const o of outcomes) {
+      observations.push(`Step ${step + 1} ${o.tool}(${o.input}) -> ${o.output}`);
+    }
+    trace.push({
+      step: step + 1,
+      kind: calls.length > 1 ? "parallel" : "tool",
+      label:
+        calls.length > 1
+          ? `Parallel: ${calls.map((c) => c.tool).join(" + ")}`
+          : calls[0]!.tool,
+      detail: calls.length > 1 ? undefined : calls[0]!.input.slice(0, 160),
+      status: outcomes.every((o) => o.ok) ? "ok" : "error",
+      startedAt,
+      durationMs,
+      calls: outcomes,
+    });
+    step += 1;
+    stepsThisSlice += 1;
     if (Date.now() > deadline - 2_000) break;
   }
+
   const finalPrompt = `Summarize the acting steps for the user in a helpful reply.\nObservations:\n${observations.join("\n")}`;
   const finalRes = await completeModel({
     messages: [{ role: "user", content: finalPrompt }],
@@ -3813,9 +4048,92 @@ Reply with ONLY a JSON object:
     preferred: LIGHT_MODEL,
     budget,
   });
-  if (!finalRes.ok) return { text: observations.join("\n"), failed: false };
-  return { text: finalRes.text, failed: false };
+  if (!finalRes.ok) return result(observations.join("\n"), false);
+  return result(finalRes.text, false);
 }
+
+/**
+ * Resumable job runner. A Convex scheduled function starts it; it runs a short
+ * slice of the acting loop, saves the progress, and schedules itself again
+ * until the job reaches a final answer.
+ */
+export const runJob = internalAction({
+  args: { jobId: v.id("jobs") },
+  handler: async (
+    ctx,
+    { jobId },
+  ): Promise<{ ok: boolean; paused?: boolean; step?: number }> => {
+    const job = await ctx.runQuery(internal.jobs.get, { jobId });
+    if (!job) return { ok: false };
+    if (job.status !== "queued" && job.status !== "running") {
+      return { ok: true, paused: false, step: job.step };
+    }
+    if (job.status === "queued") {
+      await ctx.runMutation(internal.jobs.saveProgress, {
+        jobId,
+        step: job.step,
+        callsUsed: job.callsUsed,
+        observations: job.observations,
+        trace: job.trace,
+      });
+    }
+    let run: ActingRunResult;
+    try {
+      run = await runActingLoop({
+        ctx,
+        userText: job.goal,
+        memoryBrief: null,
+        deadlineMs: Date.now() + 240_000,
+        chatId: job.chatId,
+        userId: job.userId,
+        resume: {
+          step: job.step,
+          callsUsed: job.callsUsed,
+          observations: job.observations,
+          trace: job.trace,
+          // Two steps per invocation keeps each Convex action short. The
+          // next slice resumes from the saved step.
+          sliceSteps: 2,
+        },
+      });
+      if (run.paused) {
+        await ctx.runMutation(internal.jobs.saveProgress, {
+          jobId,
+          step: run.step,
+          callsUsed: run.callsUsed,
+          observations: run.observations,
+          trace: run.trace,
+        });
+        await ctx.scheduler.runAfter(0, internal.ai.runJob, { jobId });
+        return { ok: true, paused: true, step: run.step };
+      }
+      await ctx.runMutation(internal.jobs.finishJob, {
+        jobId,
+        status: run.failed ? "failed" : "done",
+        result: run.text,
+        error: run.failed ? run.text : undefined,
+        step: run.step,
+        callsUsed: run.callsUsed,
+        observations: run.observations,
+        trace: run.trace,
+      });
+      return { ok: true, paused: false, step: run.step };
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      await ctx.runMutation(internal.jobs.finishJob, {
+        jobId,
+        status: "failed",
+        result: `⚠️ ${message}`,
+        error: message,
+        step: job.step,
+        callsUsed: job.callsUsed,
+        observations: job.observations,
+        trace: job.trace,
+      });
+      return { ok: false, step: job.step };
+    }
+  },
+});
 
 // Only `runMutation` is used here, but keep the real (typed) signature so the
 // arguments passed to each mutation below are checked instead of erased.
@@ -3833,6 +4151,7 @@ async function finish(
   sources: Array<{ url: string }>,
   artifactId?: Id<"artifacts">,
   projectId?: Id<"projects">,
+  trace?: TraceStepRec[],
 ) {
   void sources;
   await ctx.runMutation(api.chats.appendAssistantMessage, {
@@ -3842,6 +4161,7 @@ async function finish(
     error: failed,
     artifactId,
     projectId,
+    trace,
   });
   const userCount = history.filter((m) => m.role === "user").length;
   if (userCount === 1 && chatTitle === "New chat") {

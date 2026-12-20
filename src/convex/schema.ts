@@ -15,6 +15,41 @@ export const roleValidator = v.union(
 );
 export type Role = Infer<typeof roleValidator>;
 
+/** One tool call inside a run trace step. */
+export const traceCallValidator = v.object({
+  tool: v.string(),
+  input: v.string(),
+  output: v.string(),
+  ok: v.boolean(),
+  durationMs: v.number(),
+});
+
+/** One step of an acting run, shown as a timeline under the reply. */
+export const traceStepValidator = v.object({
+  step: v.number(),
+  kind: v.union(
+    v.literal("tool"),
+    v.literal("parallel"),
+    v.literal("final"),
+    v.literal("error"),
+  ),
+  label: v.string(),
+  detail: v.optional(v.string()),
+  status: v.union(v.literal("ok"), v.literal("error")),
+  startedAt: v.number(),
+  durationMs: v.number(),
+  calls: v.optional(v.array(traceCallValidator)),
+});
+
+/** Job states for the resumable acting runner. */
+export const jobStatusValidator = v.union(
+  v.literal("queued"),
+  v.literal("running"),
+  v.literal("done"),
+  v.literal("failed"),
+  v.literal("cancelled"),
+);
+
 /** One measured contrast result, drawn as a swatch in the report tab. */
 export const contrastFindingValidator = v.object({
   foreground: v.string(),
@@ -58,6 +93,8 @@ const schema = defineSchema(
       // Set when this reply shipped a multi-file project instead of a
       // single-file artifact.
       projectId: v.optional(v.id("projects")),
+      // Step timeline of an acting run (tools called, inputs, results).
+      trace: v.optional(v.array(traceStepValidator)),
     })
       .index("by_chat", ["chatId"])
       .index("by_user", ["userId"]),
@@ -239,6 +276,47 @@ const schema = defineSchema(
       content: v.string(),
       updatedAt: v.number(),
     }).index("by_user", ["userId"]).index("by_user_path", ["userId", "path"]),
+
+    // Recurring routines. A Convex scheduled function calls `schedules.fire`
+    // at nextRunAt; fire queues a job and schedules the next run.
+    schedules: defineTable({
+      userId: v.id("users"),
+      chatId: v.id("chats"),
+      name: v.string(),
+      description: v.string(),
+      prompt: v.string(),
+      intervalMs: v.number(),
+      enabled: v.boolean(),
+      nextRunAt: v.number(),
+      lastRunAt: v.optional(v.number()),
+      scheduledId: v.optional(v.id("_scheduled_functions")),
+      createdAt: v.number(),
+    })
+      .index("by_user", ["userId"])
+      .index("by_user_name", ["userId", "name"])
+      .index("by_enabled", ["enabled"]),
+
+    // Resumable acting jobs. Each job keeps its progress after every slice, so
+    // a later scheduled run can continue from the first unfinished step.
+    jobs: defineTable({
+      userId: v.id("users"),
+      chatId: v.id("chats"),
+      scheduleId: v.optional(v.id("schedules")),
+      goal: v.string(),
+      status: jobStatusValidator,
+      step: v.number(),
+      maxSteps: v.number(),
+      callsUsed: v.number(),
+      observations: v.array(v.string()),
+      trace: v.array(traceStepValidator),
+      result: v.optional(v.string()),
+      error: v.optional(v.string()),
+      createdAt: v.number(),
+      updatedAt: v.number(),
+    })
+      .index("by_user", ["userId"])
+      .index("by_status", ["status"])
+      .index("by_chat", ["chatId"]),
   },
   {
     schemaValidation: false,
