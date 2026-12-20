@@ -2703,6 +2703,8 @@ export const reply = action({
       step: number;
       callsUsed: number;
       observations: string[];
+      builtArtifactId?: string | null;
+      builtProjectId?: string | null;
     } | null = null;
     let deepReport: string | null = null;
     let deepTrace: TraceStepRec[] = [];
@@ -3046,11 +3048,11 @@ export const reply = action({
             );
             if (built?.kind === "project") {
               builtProject = built;
-              return { kind: "project", title: built.title };
+              return { kind: "project", title: built.title, id: built.id };
             }
             if (built?.kind === "tool") {
               builtTool = built;
-              return { kind: "tool", title: built.title };
+              return { kind: "tool", title: built.title, id: built.id };
             }
             toolBuildFailed = true;
             return null;
@@ -3066,6 +3068,8 @@ export const reply = action({
           step: actRun.step,
           callsUsed: actRun.callsUsed,
           observations: actRun.observations,
+          builtArtifactId: actRun.builtArtifactId ?? ((builtTool as any)?.id ?? null),
+          builtProjectId: actRun.builtProjectId ?? ((builtProject as any)?.id ?? null),
         };
       }
 
@@ -3255,12 +3259,160 @@ export const resumeActing = action({
       memoryBrief = null;
     }
 
+    const recentArtifacts = await ctx.runQuery(api.artifacts.listByChat, {
+      chatId: args.chatId,
+    });
+    const recentProjects = await ctx.runQuery(api.projects.listByChat, {
+      chatId: args.chatId,
+    });
+    const lastArtifact = recentArtifacts[0] ?? null;
+    const lastProject = recentProjects[0] ?? null;
+    let builtToolRef: { id: string; title: string; version: number } | null = null;
+    let builtProjectRef: { id: string; title: string; version: number } | null = null;
+
+    const contextMessages = messages
+      .slice(-MAX_CONTEXT_MESSAGES)
+      .filter((m: any) => !m.error)
+      .map((m: any) => ({
+        role: m.role === "user" ? ("user" as const) : ("assistant" as const),
+        content: m.content,
+      }));
+
+    const buildArtifact = async (
+      spec: string,
+      guidance: string | null,
+      freshOverride: boolean,
+      deadlineMs?: number,
+    ) => {
+      const isRevision = lastArtifact !== null && !freshOverride;
+      const generated = await generateTool(
+        spec,
+        contextMessages,
+        isRevision ? lastArtifact!.html : null,
+        guidance,
+        undefined,
+        memoryBrief,
+        ctx,
+        deadlineMs,
+      );
+      if (!generated) return null;
+      const artifactId = await ctx.runMutation(api.artifacts.create, {
+        chatId: args.chatId,
+        title: generated.title,
+        description: generated.description,
+        html: generated.html,
+        parentId: isRevision ? lastArtifact!._id : undefined,
+        tests: generated.tests ?? undefined,
+        testReport: generated.testReport ?? undefined,
+        report: formatBuildReport(generated.title, generated.facts),
+        contrast: generated.contrast,
+        modelTier: generated.modelTier,
+      });
+      return {
+        id: artifactId,
+        title: generated.title,
+        version: isRevision ? lastArtifact!.version + 1 : 1,
+      };
+    };
+
+    const buildProjectArtifact = async (
+      spec: string,
+      guidance: string | null,
+      freshOverride: boolean,
+      deadlineMs?: number,
+    ) => {
+      // Revisions keep the same data namespace; fresh builds get a new key.
+      const isRevision = (lastProject as any) !== null && !freshOverride;
+      const appKey = isRevision
+        ? (lastProject as any).appKey
+        : makeAppKey(spec);
+      const generated = await generateProject(
+        spec,
+        isRevision ? (lastProject as any).files : null,
+        appKey,
+        guidance,
+        memoryBrief,
+        undefined,
+        ctx,
+        deadlineMs,
+      );
+      if (!generated) return null;
+      // Store any custom backend functions the project defined.
+      try {
+        const fnFile = generated.files.find((f) => f.path === "functions.js");
+        if (fnFile) {
+          for (const fn of parseProjectFunctions(fnFile.content)) {
+            await ctx.runAction(api.appfunctionRunner.save, {
+              appKey,
+              name: fn.name,
+              kind: fn.kind,
+              code: fn.code,
+            });
+          }
+        }
+      } catch {
+        // ignore
+      }
+      const projectId = await ctx.runMutation(api.projects.create, {
+        chatId: args.chatId,
+        title: generated.title,
+        description: generated.description,
+        appKey,
+        files: generated.files,
+        parentId: isRevision ? (lastProject as any)._id : undefined,
+        testReport: generated.testReport ?? undefined,
+        report: formatBuildReport(generated.title, generated.facts),
+        contrast: generated.contrast,
+        modelTier: generated.modelTier,
+      });
+      return {
+        id: projectId,
+        title: generated.title,
+        version: isRevision ? (lastProject as any).version + 1 : 1,
+      };
+    };
+
+    const buildAnything = async (
+      spec: string,
+      guidance: string | null,
+      freshOverride: boolean,
+      deadlineMs?: number,
+    ) => {
+      const asProject =
+        isProjectRequest(latestUserMsg.content) || isProjectRequest(spec);
+      if (asProject) {
+        const built = await buildProjectArtifact(spec, guidance, freshOverride, deadlineMs);
+        return built ? { kind: "project", ...built } : null;
+      }
+      const built = await buildArtifact(spec, guidance, freshOverride, deadlineMs);
+      return built ? { kind: "tool", ...built } : null;
+    };
+
+    const buildTool = async (spec: string) => {
+      const built = await buildAnything(
+        spec,
+        null,
+        lastArtifact === null || isFreshBuildRequest(latestUserMsg.content),
+        Date.now() + 120_000,
+      );
+      if (built?.kind === "project") {
+        builtProjectRef = { id: built.id, title: built.title, version: built.version };
+        return { kind: "project", title: built.title, id: built.id };
+      }
+      if (built?.kind === "tool") {
+        builtToolRef = { id: built.id, title: built.title, version: built.version };
+        return { kind: "tool", title: built.title, id: built.id };
+      }
+      return null;
+    };
+
     const approved = args.approved ? [`${args.tool}::${args.input}`] : [];
     const actRun = await runActingLoop({
       ctx,
       userText: latestUserMsg.content,
       memoryBrief,
       approved,
+      buildTool,
       deadlineMs: Date.now() + 180_000,
       chatId: args.chatId,
       resume: {
@@ -3287,6 +3439,8 @@ export const resumeActing = action({
       failed: actRun.failed,
       pendingApproval: actRun.pendingApproval ?? null,
       paused: Boolean(actRun.pendingApproval),
+      builtArtifactId: actRun.builtArtifactId ?? (builtToolRef as any)?.id ?? null,
+      builtProjectId: actRun.builtProjectId ?? (builtProjectRef as any)?.id ?? null,
       resumeState: actRun.pendingApproval
         ? {
             step: actRun.step,
@@ -3837,7 +3991,7 @@ async function executeActTool(
   tool: string,
   input: string,
   deadline: number,
-  buildTool?: (spec: string) => Promise<{ kind: string; title: string } | null>,
+  buildTool?: (spec: string) => Promise<{ kind: string; title: string; id?: string } | null>,
   depth: number = 0,
   chatId?: Id<"chats">,
   userId?: Id<"users">,
@@ -4077,6 +4231,8 @@ interface ActingRunResult {
   failed: boolean;
   paused: boolean;
   pendingApproval?: { tool: string; input: string };
+  builtArtifactId?: string | null;
+  builtProjectId?: string | null;
   step: number;
   callsUsed: number;
   observations: string[];
@@ -4097,6 +4253,8 @@ async function runActingLoop(
   } = opts;
   const observations = [...(opts.resume?.observations ?? [])];
   const trace: TraceStepRec[] = [...(opts.resume?.trace ?? [])];
+  let builtArtifactId: string | null = null;
+  let builtProjectId: string | null = null;
   const maxSteps = 6;
   // Stay below the 220s integration-test ceiling so the loop always returns a
   // summary even when a slow free provider burns time on network calls.
@@ -4113,6 +4271,17 @@ async function runActingLoop(
 
   const approvedSet = new Set(opts.approved ?? []);
   const approvalKey = (tool: string, input: string) => `${tool}::${input}`;
+  const baseBuildTool = opts.buildTool;
+  const wrappedBuildTool = baseBuildTool
+    ? async (spec: string) => {
+        const built = await baseBuildTool(spec);
+        if (built?.kind === "project" && (built as any).id)
+          builtProjectId = (built as any).id;
+        if (built?.kind === "tool" && (built as any).id)
+          builtArtifactId = (built as any).id;
+        return built;
+      }
+    : undefined;
   const result = (
     text: string,
     failed: boolean,
@@ -4123,6 +4292,8 @@ async function runActingLoop(
     failed,
     paused,
     pendingApproval,
+    builtArtifactId,
+    builtProjectId,
     step,
     callsUsed: budget.calls,
     observations,
@@ -4177,15 +4348,6 @@ async function runActingLoop(
       (c) => requiresApprovalTool(c.tool) && !approvedSet.has(approvalKey(c.tool, c.input)),
     );
     if (pending) {
-      trace.push({
-        step: step + 1,
-        kind: "tool",
-        label: pending.tool,
-        detail: pending.input.slice(0, 160),
-        status: "ok",
-        startedAt,
-        durationMs: 0,
-      });
       return result(
         `Approval needed for ${pending.tool}: ${pending.input}`,
         false,
@@ -4201,7 +4363,7 @@ async function runActingLoop(
           call.tool,
           call.input,
           deadline,
-          buildTool,
+          wrappedBuildTool,
           depth,
           chatId,
           userId,

@@ -15,6 +15,14 @@ export const roleValidator = v.union(
 );
 export type Role = Infer<typeof roleValidator>;
 
+/** Result of one quality test for a learned skill. */
+export const skillTestValidator = v.object({
+  name: v.string(),
+  ok: v.boolean(),
+  error: v.optional(v.string()),
+  detail: v.optional(v.string()),
+});
+
 /** One tool call inside a run trace step. */
 export const traceCallValidator = v.object({
   tool: v.string(),
@@ -107,7 +115,27 @@ const schema = defineSchema(
       systemPrompt: v.string(),
       sources: v.optional(v.array(v.string())),
       emoji: v.optional(v.string()),
+      version: v.optional(v.number()),
+      updatedAt: v.optional(v.number()),
+      testReport: v.optional(v.array(skillTestValidator)),
     }).index("by_user", ["userId"]),
+
+    // Earlier versions of a learned skill, kept for history and restore.
+    customSkillVersions: defineTable({
+      userId: v.id("users"),
+      skillId: v.id("customSkills"),
+      version: v.number(),
+      name: v.string(),
+      tagline: v.string(),
+      systemPrompt: v.string(),
+      emoji: v.optional(v.string()),
+      sources: v.optional(v.array(v.string())),
+      testReport: v.array(skillTestValidator),
+      note: v.optional(v.string()),
+      createdAt: v.number(),
+    })
+      .index("by_skill", ["skillId"])
+      .index("by_user", ["userId"]),
 
     // Single-file HTML tools the AI builds for the user.
     artifacts: defineTable({

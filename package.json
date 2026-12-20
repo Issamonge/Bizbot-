@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build && bun scripts/embed-dist.mjs",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "eval": "bun scripts/run-evals.ts"
   },
   "dependencies": {
     "@convex-dev/auth": "^0.0.90",

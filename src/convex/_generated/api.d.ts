@@ -30,6 +30,7 @@ import type * as memory from "../memory.js";
 import type * as planCache from "../planCache.js";
 import type * as projects from "../projects.js";
 import type * as research from "../research.js";
+import type * as sandbox from "../sandbox.js";
 import type * as schedules from "../schedules.js";
 import type * as users from "../users.js";
 
@@ -62,6 +63,7 @@ declare const fullApi: ApiFromModules<{
   planCache: typeof planCache;
   projects: typeof projects;
   research: typeof research;
+  sandbox: typeof sandbox;
   schedules: typeof schedules;
   users: typeof users;
 }>;

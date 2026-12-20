@@ -24,6 +24,7 @@ interface CustomSkillLite {
   name: string;
   tagline: string;
   emoji?: string;
+  version?: number;
 }
 
 interface ChatViewProps {
@@ -39,6 +40,7 @@ interface ChatViewProps {
   onOpenProject: (projectId: string) => void;
   onOpenMemory: () => void;
   onOpenSchedules: () => void;
+  onImproveSkill?: (id: string) => void;
 }
 
 /**
@@ -113,6 +115,7 @@ export function ChatView({
   onOpenProject,
   onOpenMemory,
   onOpenSchedules,
+  onImproveSkill,
 }: ChatViewProps) {
   const [draft, setDraft] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -236,12 +239,39 @@ export function ChatView({
                         }}
                       >
                         <span>{s.emoji ?? "🌐"}</span>
-                        <span className="min-w-0">
-                          <span className="block text-xs font-medium">{s.name}</span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-medium">
+                            {s.name}
+                            {s.version ? (
+                              <span className="ml-1 text-[10px] text-muted-foreground">
+                                v{s.version}
+                              </span>
+                            ) : null}
+                          </span>
                           <span className="block text-[11px] text-muted-foreground">
                             {s.tagline}
                           </span>
                         </span>
+                        {onImproveSkill && (
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            className="shrink-0 cursor-pointer rounded p-1 text-muted-foreground hover:text-foreground"
+                            title="Improve this skill"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onImproveSkill(s._id);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.stopPropagation();
+                                onImproveSkill(s._id);
+                              }
+                            }}
+                          >
+                            ✨
+                          </span>
+                        )}
                       </button>
                     ))}
                   </div>

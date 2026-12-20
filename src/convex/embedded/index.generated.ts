@@ -14,40 +14,40 @@ import { body as m_f_manifest_webmanifest } from "./f_manifest_webmanifest.gener
 import { fromB64 as d_f_manifest_webmanifest } from "../embeddedB64";
 import { body as m_a_assets_forms_d5vosesd_js } from "./a_assets_forms_d5vosesd_js.generated";
 import { fromB64 as d_a_assets_forms_d5vosesd_js } from "../embeddedB64";
-import { body as m_a_assets_index_bh_rchl9_js } from "./a_assets_index_bh_rchl9_js.generated";
-import { fromB64 as d_a_assets_index_bh_rchl9_js } from "../embeddedB64";
 import { body as m_a_assets_notfound_c8mha0fq_js } from "./a_assets_notfound_c8mha0fq_js.generated";
 import { fromB64 as d_a_assets_notfound_c8mha0fq_js } from "../embeddedB64";
-import { body as m_a_assets_auth_buthjhmv_js } from "./a_assets_auth_buthjhmv_js.generated";
-import { fromB64 as d_a_assets_auth_buthjhmv_js } from "../embeddedB64";
-import { body as m_a_assets_radix_ui_dn9trqn3_js } from "./a_assets_radix_ui_dn9trqn3_js.generated";
-import { fromB64 as d_a_assets_radix_ui_dn9trqn3_js } from "../embeddedB64";
+import { body as m_a_assets_arrow_right_c41t5iec_js } from "./a_assets_arrow_right_c41t5iec_js.generated";
+import { fromB64 as d_a_assets_arrow_right_c41t5iec_js } from "../embeddedB64";
+import { body as m_a_assets_input_dmy42jel_js } from "./a_assets_input_dmy42jel_js.generated";
+import { fromB64 as d_a_assets_input_dmy42jel_js } from "../embeddedB64";
+import { body as m_a_assets_index_bjogkyiy_js } from "./a_assets_index_bjogkyiy_js.generated";
+import { fromB64 as d_a_assets_index_bjogkyiy_js } from "../embeddedB64";
 import { body as m_a_assets_convex_vendor_l0snrnkz_js } from "./a_assets_convex_vendor_l0snrnkz_js.generated";
 import { fromB64 as d_a_assets_convex_vendor_l0snrnkz_js } from "../embeddedB64";
-import { body as m_a_assets_skills_md9yebn4_js } from "./a_assets_skills_md9yebn4_js.generated";
-import { fromB64 as d_a_assets_skills_md9yebn4_js } from "../embeddedB64";
-import { body as m_a_assets_input_co2hhqws_js } from "./a_assets_input_co2hhqws_js.generated";
-import { fromB64 as d_a_assets_input_co2hhqws_js } from "../embeddedB64";
-import { body as m_a_assets_charts_bxjildcy_js } from "./a_assets_charts_bxjildcy_js.generated";
-import { fromB64 as d_a_assets_charts_bxjildcy_js } from "../embeddedB64";
+import { body as m_a_assets_skills_ddj37ilq_js } from "./a_assets_skills_ddj37ilq_js.generated";
+import { fromB64 as d_a_assets_skills_ddj37ilq_js } from "../embeddedB64";
+import { body as m_a_assets_dashboard_deqsrp6u_js } from "./a_assets_dashboard_deqsrp6u_js.generated";
+import { fromB64 as d_a_assets_dashboard_deqsrp6u_js } from "../embeddedB64";
 import { body as m_a_assets_framer_motion_dkikfoof_js } from "./a_assets_framer_motion_dkikfoof_js.generated";
 import { fromB64 as d_a_assets_framer_motion_dkikfoof_js } from "../embeddedB64";
 import { body as m_a_assets_react_vendor_djqq_2ol_js } from "./a_assets_react_vendor_djqq_2ol_js.generated";
 import { fromB64 as d_a_assets_react_vendor_djqq_2ol_js } from "../embeddedB64";
 import { body as m_a_assets_index_bh_olu4z_css } from "./a_assets_index_bh_olu4z_css.generated";
 import { fromB64 as d_a_assets_index_bh_olu4z_css } from "../embeddedB64";
-import { body as m_a_assets_apikeys_l8kuffxk_js } from "./a_assets_apikeys_l8kuffxk_js.generated";
-import { fromB64 as d_a_assets_apikeys_l8kuffxk_js } from "../embeddedB64";
-import { body as m_a_assets_badge_dyjstsp4_js } from "./a_assets_badge_dyjstsp4_js.generated";
-import { fromB64 as d_a_assets_badge_dyjstsp4_js } from "../embeddedB64";
-import { body as m_a_assets_landing_b9uaar8n_js } from "./a_assets_landing_b9uaar8n_js.generated";
-import { fromB64 as d_a_assets_landing_b9uaar8n_js } from "../embeddedB64";
-import { body as m_a_assets_dashboard_doprmtgd_js } from "./a_assets_dashboard_doprmtgd_js.generated";
-import { fromB64 as d_a_assets_dashboard_doprmtgd_js } from "../embeddedB64";
-import { body as m_a_assets_arrow_right_dy46ansr_js } from "./a_assets_arrow_right_dy46ansr_js.generated";
-import { fromB64 as d_a_assets_arrow_right_dy46ansr_js } from "../embeddedB64";
-import { body as m_a_assets_trash_2_ckixllcl_js } from "./a_assets_trash_2_ckixllcl_js.generated";
-import { fromB64 as d_a_assets_trash_2_ckixllcl_js } from "../embeddedB64";
+import { body as m_a_assets_landing_bzgrectg_js } from "./a_assets_landing_bzgrectg_js.generated";
+import { fromB64 as d_a_assets_landing_bzgrectg_js } from "../embeddedB64";
+import { body as m_a_assets_radix_ui_dfm6scxw_js } from "./a_assets_radix_ui_dfm6scxw_js.generated";
+import { fromB64 as d_a_assets_radix_ui_dfm6scxw_js } from "../embeddedB64";
+import { body as m_a_assets_apikeys_bpwkge_a_js } from "./a_assets_apikeys_bpwkge_a_js.generated";
+import { fromB64 as d_a_assets_apikeys_bpwkge_a_js } from "../embeddedB64";
+import { body as m_a_assets_badge_dyjrcc2i_js } from "./a_assets_badge_dyjrcc2i_js.generated";
+import { fromB64 as d_a_assets_badge_dyjrcc2i_js } from "../embeddedB64";
+import { body as m_a_assets_trash_2_cbhx1nrk_js } from "./a_assets_trash_2_cbhx1nrk_js.generated";
+import { fromB64 as d_a_assets_trash_2_cbhx1nrk_js } from "../embeddedB64";
+import { body as m_a_assets_auth_c2ifzh94_js } from "./a_assets_auth_c2ifzh94_js.generated";
+import { fromB64 as d_a_assets_auth_c2ifzh94_js } from "../embeddedB64";
+import { body as m_a_assets_charts_1sootb6x_js } from "./a_assets_charts_1sootb6x_js.generated";
+import { fromB64 as d_a_assets_charts_1sootb6x_js } from "../embeddedB64";
 
 export const distRoot: Record<string, string> = {
   "index.html": d_f_index_html(m_f_index_html),
@@ -57,21 +57,21 @@ export const distRoot: Record<string, string> = {
 
 export const distAssets: Record<string, string> = {
   "forms-D5VOSEsd.js": d_a_assets_forms_d5vosesd_js(m_a_assets_forms_d5vosesd_js),
-  "index-BH_RchL9.js": d_a_assets_index_bh_rchl9_js(m_a_assets_index_bh_rchl9_js),
   "NotFound-C8mHA0FQ.js": d_a_assets_notfound_c8mha0fq_js(m_a_assets_notfound_c8mha0fq_js),
-  "Auth-BUtHJhmv.js": d_a_assets_auth_buthjhmv_js(m_a_assets_auth_buthjhmv_js),
-  "radix-ui-DN9TrQn3.js": d_a_assets_radix_ui_dn9trqn3_js(m_a_assets_radix_ui_dn9trqn3_js),
+  "arrow-right-C41T5IeC.js": d_a_assets_arrow_right_c41t5iec_js(m_a_assets_arrow_right_c41t5iec_js),
+  "input-DmY42jEL.js": d_a_assets_input_dmy42jel_js(m_a_assets_input_dmy42jel_js),
+  "index-BjogkyIy.js": d_a_assets_index_bjogkyiy_js(m_a_assets_index_bjogkyiy_js),
   "convex-vendor-l0sNRNKZ.js": d_a_assets_convex_vendor_l0snrnkz_js(m_a_assets_convex_vendor_l0snrnkz_js),
-  "skills-md9YeBn4.js": d_a_assets_skills_md9yebn4_js(m_a_assets_skills_md9yebn4_js),
-  "input-Co2hhqws.js": d_a_assets_input_co2hhqws_js(m_a_assets_input_co2hhqws_js),
-  "charts-BxjILDCy.js": d_a_assets_charts_bxjildcy_js(m_a_assets_charts_bxjildcy_js),
+  "skills-Ddj37iLq.js": d_a_assets_skills_ddj37ilq_js(m_a_assets_skills_ddj37ilq_js),
+  "Dashboard-DeqsRp6u.js": d_a_assets_dashboard_deqsrp6u_js(m_a_assets_dashboard_deqsrp6u_js),
   "framer-motion-DKIkFoof.js": d_a_assets_framer_motion_dkikfoof_js(m_a_assets_framer_motion_dkikfoof_js),
   "react-vendor-DjQq-2oL.js": d_a_assets_react_vendor_djqq_2ol_js(m_a_assets_react_vendor_djqq_2ol_js),
   "index-Bh_olU4Z.css": d_a_assets_index_bh_olu4z_css(m_a_assets_index_bh_olu4z_css),
-  "ApiKeys-L8kUFFxK.js": d_a_assets_apikeys_l8kuffxk_js(m_a_assets_apikeys_l8kuffxk_js),
-  "badge-DYjstSp4.js": d_a_assets_badge_dyjstsp4_js(m_a_assets_badge_dyjstsp4_js),
-  "Landing-B9UaAR8n.js": d_a_assets_landing_b9uaar8n_js(m_a_assets_landing_b9uaar8n_js),
-  "Dashboard-DoPRmTgd.js": d_a_assets_dashboard_doprmtgd_js(m_a_assets_dashboard_doprmtgd_js),
-  "arrow-right-DY46ansR.js": d_a_assets_arrow_right_dy46ansr_js(m_a_assets_arrow_right_dy46ansr_js),
-  "trash-2-CKIxllCl.js": d_a_assets_trash_2_ckixllcl_js(m_a_assets_trash_2_ckixllcl_js),
+  "Landing-BZgRectG.js": d_a_assets_landing_bzgrectg_js(m_a_assets_landing_bzgrectg_js),
+  "radix-ui-DFm6SCxW.js": d_a_assets_radix_ui_dfm6scxw_js(m_a_assets_radix_ui_dfm6scxw_js),
+  "ApiKeys-BpWkge_A.js": d_a_assets_apikeys_bpwkge_a_js(m_a_assets_apikeys_bpwkge_a_js),
+  "badge-DyjRCC2i.js": d_a_assets_badge_dyjrcc2i_js(m_a_assets_badge_dyjrcc2i_js),
+  "trash-2-Cbhx1nrk.js": d_a_assets_trash_2_cbhx1nrk_js(m_a_assets_trash_2_cbhx1nrk_js),
+  "Auth-C2ifZH94.js": d_a_assets_auth_c2ifzh94_js(m_a_assets_auth_c2ifzh94_js),
+  "charts-1sOOtB6x.js": d_a_assets_charts_1sootb6x_js(m_a_assets_charts_1sootb6x_js),
 };
